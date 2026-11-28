@@ -427,7 +427,8 @@ export type CaptainLogId =
   | 'logBlackSovereign'
   | 'logKrakenSlain'
   | 'logBottleTreasure'
-  | 'logConvoyEscorted';
+  | 'logConvoyEscorted'
+  | 'logWindMastery';
 
 export const CAPTAIN_LOG_IDS: CaptainLogId[] = [
   'logFirstSail',
@@ -437,7 +438,137 @@ export const CAPTAIN_LOG_IDS: CaptainLogId[] = [
   'logKrakenSlain',
   'logBottleTreasure',
   'logConvoyEscorted',
+  'logWindMastery',
 ];
+
+export interface WindGustZone {
+  id: number;
+  x: number;
+  z: number;
+  dirX: number;
+  dirZ: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+}
+
+export function spawnWindGust(
+  id: number,
+  shipX: number,
+  shipZ: number,
+  windAngle: number,
+  seed: number,
+): WindGustZone {
+  const dirX = -Math.sin(windAngle);
+  const dirZ = Math.cos(windAngle);
+  const perpX = -dirZ;
+  const perpZ = dirX;
+  const angleOffset = (seed - 0.5) * 28;
+  const aheadDist = 24 + (Math.abs(Math.sin(seed * 19.3)) * 18);
+  const rawX = shipX + dirX * aheadDist + perpX * angleOffset;
+  const rawZ = shipZ + dirZ * aheadDist + perpZ * angleOffset;
+  const clampedX = Math.max(-88, Math.min(88, rawX));
+  const clampedZ = Math.max(-88, Math.min(88, rawZ));
+  const maxLife = 15;
+  return {
+    id,
+    x: clampedX,
+    z: clampedZ,
+    dirX,
+    dirZ,
+    radius: 17.5,
+    life: maxLife,
+    maxLife,
+  };
+}
+
+export function isInsideWindGust(
+  px: number,
+  pz: number,
+  gust: WindGustZone | null,
+): boolean {
+  if (!gust || gust.life <= 0) return false;
+  return Math.hypot(px - gust.x, pz - gust.z) <= gust.radius;
+}
+
+export type WaveBountyId =
+  | 'crestHits'
+  | 'ramOrBoard'
+  | 'rideGusts'
+  | 'kegOrMine'
+  | 'huntCaptain'
+  | 'destroyBeacon'
+  | 'stormHold';
+
+export interface WaveBountyState {
+  id: WaveBountyId;
+  progress: number;
+  target: number;
+  completed: boolean;
+  doubloonsReward: number;
+  moraleReward: number;
+}
+
+const WAVE_BOUNTY_POOL: WaveBountyId[] = [
+  'crestHits',
+  'ramOrBoard',
+  'rideGusts',
+  'kegOrMine',
+  'huntCaptain',
+  'destroyBeacon',
+  'stormHold',
+];
+
+export function pickWaveBounty(
+  wave: number,
+  act: 1 | 2 | 3,
+  seed: number,
+): WaveBountyState {
+  const idx = Math.abs(Math.floor(seed * WAVE_BOUNTY_POOL.length)) % WAVE_BOUNTY_POOL.length;
+  const id = WAVE_BOUNTY_POOL[idx];
+  const scale = Math.max(0, wave - 1) + (act - 1);
+  const target =
+    id === 'crestHits'
+      ? Math.min(6, 2 + Math.floor(scale * 0.6))
+      : id === 'ramOrBoard'
+        ? Math.min(4, 1 + Math.floor(scale * 0.5))
+        : id === 'rideGusts'
+          ? Math.min(10, 4 + Math.floor(scale * 0.8))
+          : id === 'stormHold'
+            ? Math.min(18, 10 + scale * 2)
+            : id === 'huntCaptain' || id === 'destroyBeacon'
+              ? 1
+              : Math.min(3, 1 + Math.floor(scale * 0.4));
+  const extraReward = id === 'huntCaptain' || id === 'destroyBeacon' || id === 'stormHold' ? 14 : 0;
+  return {
+    id,
+    progress: 0,
+    target,
+    completed: false,
+    doubloonsReward: 22 + wave * 6 + act * 8 + extraReward,
+    moraleReward: 10,
+  };
+}
+
+export function advanceWaveBounty(
+  state: WaveBountyState | null,
+  kind: WaveBountyId,
+  amount = 1,
+): { nextState: WaveBountyState | null; justCompleted: boolean } {
+  if (!state || state.completed || state.id !== kind || amount <= 0) {
+    return { nextState: state, justCompleted: false };
+  }
+  const nextProgress = Math.min(state.target, state.progress + amount);
+  const completed = nextProgress >= state.target;
+  return {
+    nextState: {
+      ...state,
+      progress: nextProgress,
+      completed,
+    },
+    justCompleted: completed,
+  };
+}
 
 export interface OfficerLoyaltySpec {
   officerId: OfficerId;

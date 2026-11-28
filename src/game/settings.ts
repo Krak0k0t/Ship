@@ -139,9 +139,15 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = {
   pause: 'Escape',
 };
 
+export type UiScaleMode = 'compact' | 'normal' | 'large';
+export const UI_SCALE_MODES: UiScaleMode[] = ['compact', 'normal', 'large'];
+
 export interface GameSettings {
   graphicsQuality: GraphicsQuality;
   masterVolume: number;
+  uiScale: UiScaleMode;
+  colorblindMode: boolean;
+  reduceEffects: boolean;
   bindings: KeyBindings;
 }
 
@@ -149,6 +155,9 @@ export function createDefaultSettings(): GameSettings {
   return {
     graphicsQuality: 'high',
     masterVolume: 0.72,
+    uiScale: 'normal',
+    colorblindMode: false,
+    reduceEffects: false,
     bindings: { ...DEFAULT_KEY_BINDINGS },
   };
 }
@@ -214,6 +223,10 @@ function isValidGraphics(v: unknown): v is GraphicsQuality {
   return v === 'low' || v === 'medium' || v === 'high' || v === 'ultra';
 }
 
+function isValidUiScale(v: unknown): v is UiScaleMode {
+  return v === 'compact' || v === 'normal' || v === 'large';
+}
+
 export function loadGameSettings(storage?: MinimalStorage): GameSettings {
   const store = getStorage(storage);
   if (!store) return createDefaultSettings();
@@ -239,6 +252,15 @@ export function loadGameSettings(storage?: MinimalStorage): GameSettings {
         typeof parsed.masterVolume === 'number' && Number.isFinite(parsed.masterVolume)
           ? Math.max(0, Math.min(1, parsed.masterVolume))
           : def.masterVolume,
+      uiScale: isValidUiScale(parsed.uiScale) ? parsed.uiScale : def.uiScale,
+      colorblindMode:
+        typeof parsed.colorblindMode === 'boolean'
+          ? parsed.colorblindMode
+          : def.colorblindMode,
+      reduceEffects:
+        typeof parsed.reduceEffects === 'boolean'
+          ? parsed.reduceEffects
+          : def.reduceEffects,
       bindings,
     };
   } catch {

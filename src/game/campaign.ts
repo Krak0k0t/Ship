@@ -19,11 +19,13 @@ import {
   BESTIARY_IDS,
   CAPTAIN_PERK_SPECS,
   FIGUREHEAD_SPECS,
+  HULL_MODULE_SPECS,
   SHIP_CLASS_SPECS,
   createEmptyBestiary,
   type BestiaryId,
   type CaptainPerkId,
   type FigureheadId,
+  type HullModuleId,
   type ShipClassId,
 } from './shipClasses';
 import {
@@ -143,6 +145,8 @@ export interface CaptainProfile {
   ownedShipClasses: ShipClassId[];
   equippedFigurehead: FigureheadId;
   ownedFigureheads: FigureheadId[];
+  equippedHullModule: HullModuleId;
+  ownedHullModules: HullModuleId[];
   unlockedPerks: CaptainPerkId[];
   bestiaryKills: Record<BestiaryId, number>;
   totalMiles: number;
@@ -371,11 +375,14 @@ export interface PlayerComputedStats {
   doubloonGainMult: number;
   hullRegenPerSec: number;
   armorPierceBonus: number;
+  obstacleDamageReduction: number;
+  dreadAuraSlow: number;
 }
 
 export interface PlayerStatsLoadoutOptions {
   shipClass?: ShipClassId;
   figurehead?: FigureheadId;
+  hullModule?: HullModuleId;
   crestId?: ShipCrestId;
   perks?: readonly CaptainPerkId[];
   morale?: number;
@@ -397,12 +404,14 @@ export function computePlayerStats(
 ): PlayerComputedStats {
   const shipClass: ShipClassId = options?.shipClass ?? 'sloop';
   const figurehead: FigureheadId = options?.figurehead ?? 'none';
+  const hullModule: HullModuleId = options?.hullModule ?? 'standard';
   const crestId: ShipCrestId = options?.crestId ?? 'corsair';
   const perks = options?.perks ?? [];
   const morale = options?.morale ?? 75;
 
   const classSpec = SHIP_CLASS_SPECS[shipClass] ?? SHIP_CLASS_SPECS.sloop;
   const figSpec = FIGUREHEAD_SPECS[figurehead] ?? FIGUREHEAD_SPECS.none;
+  const modSpec = HULL_MODULE_SPECS[hullModule] ?? HULL_MODULE_SPECS.standard;
   const crestSpec = SHIP_CREST_SPECS[crestId] ?? SHIP_CREST_SPECS.corsair;
   const cap = classSpec.upgradeCap;
 
@@ -451,16 +460,16 @@ export function computePlayerStats(
       ).toFixed(2),
     ),
     speedMult: Number(
-      ((1 + sailLv * 0.12) * classSpec.speedMult * mods.speedMult * crestSpec.speedMult).toFixed(2),
+      ((1 + sailLv * 0.12) * classSpec.speedMult * mods.speedMult * crestSpec.speedMult * modSpec.speedMult).toFixed(2),
     ),
-    turnMult: Number(((1 + sailLv * 0.15) * classSpec.turnMult).toFixed(2)),
+    turnMult: Number(((1 + sailLv * 0.15) * classSpec.turnMult * modSpec.turnMult).toFixed(2)),
     surgeCooldown: Number(
       Math.max(1.3, (SURGE_COOLDOWN_SEC - rigLv * 0.5) * classSpec.surgeCooldownMult).toFixed(2),
     ),
     boardingHealRatio: Number((0.25 + rigLv * 0.08 + mods.boardingHealBonus).toFixed(2)),
     extraProjectiles: (hasGunner ? 1 : 0) + classSpec.extraProjectiles,
     ramBonusMult: Number(
-      ((hasGunner ? 1.15 : 1.0) * classSpec.ramBonusMult * figSpec.ramMult * mods.ramMult).toFixed(2),
+      ((hasGunner ? 1.15 : 1.0) * classSpec.ramBonusMult * figSpec.ramMult * mods.ramMult * modSpec.ramMult).toFixed(2),
     ),
     lootMagnetRadius: hasBosun ? 16 : 0,
     healCrateMult: hasBosun ? 1.25 : 1.0,
@@ -475,6 +484,10 @@ export function computePlayerStats(
     ),
     hullRegenPerSec: hasSurgeon ? 1.6 : 0,
     armorPierceBonus: Number(crestSpec.armorPierceBonus.toFixed(2)),
+    obstacleDamageReduction: Number(
+      Math.min(0.75, modSpec.obstacleDamageReduction + figSpec.obstacleDamageReduction).toFixed(2),
+    ),
+    dreadAuraSlow: Number(figSpec.dreadAuraSlow.toFixed(2)),
   };
 }
 
@@ -493,6 +506,7 @@ export function getShipyardStatsBreakdown(
   const opts: PlayerStatsLoadoutOptions = {
     shipClass: profile.shipClass,
     figurehead: profile.equippedFigurehead,
+    hullModule: profile.equippedHullModule,
     crestId: profile.equippedCrest,
     perks: profile.unlockedPerks,
   };
@@ -608,6 +622,8 @@ export function createDefaultProfile(): CaptainProfile {
     ownedShipClasses: ['sloop'],
     equippedFigurehead: 'none',
     ownedFigureheads: ['none'],
+    equippedHullModule: 'standard',
+    ownedHullModules: ['standard'],
     unlockedPerks: [],
     bestiaryKills: createEmptyBestiary(),
     totalMiles: 0,
@@ -715,6 +731,41 @@ export function unlockOrEquipFigurehead(
       doubloons: profile.doubloons - cost,
       ownedFigureheads: [...profile.ownedFigureheads, figureheadId],
       equippedFigurehead: figureheadId,
+    },
+  };
+}
+
+export function unlockOrEquipHullModule(
+  profile: CaptainProfile,
+  hullModuleId: HullModuleId,
+): {
+  profile: CaptainProfile;
+  changed: boolean;
+  action: 'unlocked' | 'equipped' | 'denied';
+} {
+  const owned = profile.ownedHullModules.includes(hullModuleId);
+  if (owned) {
+    if (profile.equippedHullModule === hullModuleId) {
+      return { profile, changed: false, action: 'equipped' };
+    }
+    return {
+      changed: true,
+      action: 'equipped',
+      profile: { ...profile, equippedHullModule: hullModuleId },
+    };
+  }
+  const cost = HULL_MODULE_SPECS[hullModuleId].cost;
+  if (profile.doubloons < cost) {
+    return { profile, changed: false, action: 'denied' };
+  }
+  return {
+    changed: true,
+    action: 'unlocked',
+    profile: {
+      ...profile,
+      doubloons: profile.doubloons - cost,
+      ownedHullModules: [...profile.ownedHullModules, hullModuleId],
+      equippedHullModule: hullModuleId,
     },
   };
 }
@@ -924,6 +975,7 @@ export function applyActCompletion(
   const goldMult = computePlayerStats('normal', profile.upgrades, profile.activeOfficers, contracts, {
     shipClass: profile.shipClass,
     figurehead: profile.equippedFigurehead,
+    hullModule: profile.equippedHullModule,
     crestId: profile.equippedCrest,
     perks: profile.unlockedPerks,
   }).doubloonGainMult;
@@ -974,6 +1026,7 @@ export function applyEndlessResult(
   const goldMult = computePlayerStats('normal', profile.upgrades, profile.activeOfficers, contracts, {
     shipClass: profile.shipClass,
     figurehead: profile.equippedFigurehead,
+    hullModule: profile.equippedHullModule,
     crestId: profile.equippedCrest,
     perks: profile.unlockedPerks,
   }).doubloonGainMult;
@@ -1091,6 +1144,10 @@ function isValidFigureheadId(v: unknown): v is FigureheadId {
   return v === 'none' || v === 'ram' || v === 'serpent' || v === 'phoenix';
 }
 
+function isValidHullModuleId(v: unknown): v is HullModuleId {
+  return v === 'standard' || v === 'ironRam' || v === 'icebreaker' || v === 'auxSails';
+}
+
 function isValidPerkId(v: unknown): v is CaptainPerkId {
   return (
     v === 'ironDiscipline' ||
@@ -1149,6 +1206,14 @@ export function loadCaptainProfile(storage?: MinimalStorage): CaptainProfile {
       ownedFigureheads.includes(parsed.equippedFigurehead)
         ? parsed.equippedFigurehead
         : 'none';
+    const ownedHullModules = Array.isArray(parsed.ownedHullModules)
+      ? Array.from(new Set<HullModuleId>(['standard', ...parsed.ownedHullModules.filter(isValidHullModuleId)]))
+      : ['standard' as HullModuleId];
+    const equippedHullModule =
+      isValidHullModuleId(parsed.equippedHullModule) &&
+      ownedHullModules.includes(parsed.equippedHullModule)
+        ? parsed.equippedHullModule
+        : 'standard';
     const unlockedPerks = Array.isArray(parsed.unlockedPerks)
       ? Array.from(new Set(parsed.unlockedPerks.filter(isValidPerkId)))
       : [];
@@ -1182,6 +1247,8 @@ export function loadCaptainProfile(storage?: MinimalStorage): CaptainProfile {
       ownedShipClasses,
       equippedFigurehead,
       ownedFigureheads,
+      equippedHullModule,
+      ownedHullModules,
       unlockedPerks,
       bestiaryKills,
       totalMiles:

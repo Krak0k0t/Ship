@@ -295,4 +295,239 @@ export function classifyHullDelta(prevPct: number, nextPct: number): 'damage' | 
   return 'none';
 }
 
+export interface DeviceMobileOptions {
+  viewportHeight?: number;
+  hasCoarsePointer?: boolean;
+  hasMobileUserAgent?: boolean;
+}
+
+export function computeDeviceIsMobile(
+  viewportWidth: number,
+  hasTouch: boolean,
+  options: DeviceMobileOptions = {},
+): boolean {
+  const {
+    viewportHeight = 900,
+    hasCoarsePointer = false,
+    hasMobileUserAgent = false,
+  } = options;
+
+  const hasMobileSignal = hasTouch || hasCoarsePointer || hasMobileUserAgent;
+  if (!hasMobileSignal) return false;
+
+  // Standard mobile & tablet widths (< 1024px)
+  if (viewportWidth < 1024) return true;
+
+  // Mobile landscape phones/tablets or short embedded frames with coarse/touch input
+  if (viewportHeight > 0 && viewportHeight <= 600 && (hasCoarsePointer || hasMobileUserAgent || hasTouch)) {
+    return true;
+  }
+
+  // Large iPads / Android tablets / high-DPI phones reporting mobile UA
+  if (hasMobileUserAgent && viewportWidth <= 1366) return true;
+
+  return false;
+}
+
+export function computeRadialWheelOffset(
+  index: number,
+  total: number,
+  radiusPx = 122,
+  startAngleDeg = -182,
+  endAngleDeg = -84,
+): { x: number; y: number } {
+  const safeTotal = Math.max(1, total);
+  const ratio = safeTotal === 1 ? 0.5 : clamp(index / (safeTotal - 1), 0, 1);
+  const angleDeg = startAngleDeg + (endAngleDeg - startAngleDeg) * ratio;
+  const rad = (angleDeg * Math.PI) / 180;
+  return {
+    x: Number((Math.cos(rad) * radiusPx).toFixed(1)),
+    y: Number((Math.sin(rad) * radiusPx).toFixed(1)),
+  };
+}
+
+export function computeUiScaleFactor(mode: 'compact' | 'normal' | 'large'): number {
+  if (mode === 'compact') return 0.9;
+  if (mode === 'large') return 1.12;
+  return 1;
+}
+
+export function getColorblindAmmoShape(
+  ammo: 'round' | 'chain' | 'grape' | 'incendiary' | 'mortar' | 'harpoonBolt' | 'cursed',
+): string {
+  switch (ammo) {
+    case 'round':
+      return '●';
+    case 'chain':
+      return '◆';
+    case 'grape':
+      return '▲';
+    case 'incendiary':
+      return '✦';
+    case 'mortar':
+      return '■';
+    case 'harpoonBolt':
+      return '⚓';
+    case 'cursed':
+      return '✶';
+  }
+}
+
+export function getColorblindHullSymbol(hpPct: number): string {
+  if (hpPct > 55) return '◆';
+  if (hpPct > 28) return '▲';
+  return '✖';
+}
+
+export interface CaptainSaveSummary {
+  unlockedAct: number;
+  doubloons: number;
+  totalUpgradeLevel: number;
+  hiredOfficersCount: number;
+  endlessBestWave: number;
+  bestScore: number;
+  completedSecretsCount: number;
+}
+
+export function hasCaptainSave(summary: CaptainSaveSummary): boolean {
+  return (
+    summary.unlockedAct > 1 ||
+    summary.doubloons > 0 ||
+    summary.totalUpgradeLevel > 0 ||
+    summary.hiredOfficersCount > 0 ||
+    summary.endlessBestWave > 0 ||
+    summary.bestScore > 0 ||
+    summary.completedSecretsCount > 0
+  );
+}
+
+export interface CannonballFlightTarget {
+  dx: number;
+  dy: number;
+  angleDeg: number;
+  distancePx: number;
+}
+
+export function computeCannonballFlightTarget(
+  originX: number,
+  originY: number,
+  viewportW: number,
+  viewportH: number,
+  randX = Math.random(),
+  randY = Math.random(),
+): CannonballFlightTarget {
+  const safeW = Math.max(320, viewportW);
+  const safeH = Math.max(320, viewportH);
+  const rx = clamp(randX, 0, 1);
+  const ry = clamp(randY, 0, 1);
+
+  const minTargetX = Math.min(safeW * 0.85, Math.max(originX + Math.max(120, safeW * 0.28), safeW * 0.36));
+  const maxTargetX = Math.max(minTargetX + 20, safeW * 0.9);
+  const targetX = minTargetX + (maxTargetX - minTargetX) * rx;
+
+  const targetY = safeH * (0.14 + ry * 0.68);
+  const dx = Number((targetX - originX).toFixed(1));
+  const dy = Number((targetY - originY).toFixed(1));
+  const angleDeg = Number(((Math.atan2(dy, dx) * 180) / Math.PI).toFixed(1));
+  const distancePx = Number(Math.hypot(dx, dy).toFixed(1));
+
+  return { dx, dy, angleDeg, distancePx };
+}
+
+export function computeCannonballBlastOutTrajectory(
+  viewportW: number,
+  viewportH: number,
+): CannonballFlightTarget {
+  const safeW = Math.max(320, viewportW);
+  const safeH = Math.max(320, viewportH);
+  const dx = Number(Math.max(180, safeW * 0.42).toFixed(1));
+  const dy = Number((-Math.max(150, safeH * 0.38)).toFixed(1));
+  const angleDeg = Number(((Math.atan2(dy, dx) * 180) / Math.PI).toFixed(1));
+  const distancePx = Number(Math.hypot(dx, dy).toFixed(1));
+
+  return { dx, dy, angleDeg, distancePx };
+}
+
+export function splitBannerTitleLines(title: string): [string, string?] {
+  const trimmed = title.trim();
+  if (!trimmed) return [''];
+  const words = trimmed.split(/\s+/);
+  if (words.length <= 1) return [trimmed];
+  if (words.length === 2) return [words[0], words[1]];
+  const mid = Math.ceil(words.length / 2);
+  return [words.slice(0, mid).join(' '), words.slice(mid).join(' ')];
+}
+
+export interface CannonballZigzagSample {
+  dx: number;
+  dy: number;
+  angleDeg: number;
+  scale: number;
+  opacity: number;
+}
+
+function catmullRom(p0: number, p1: number, p2: number, p3: number, u: number): number {
+  const u2 = u * u;
+  const u3 = u2 * u;
+  return (
+    0.5 *
+    (2 * p1 +
+      (-p0 + p2) * u +
+      (2 * p0 - 5 * p1 + 4 * p2 - p3) * u2 +
+      (-p0 + 3 * p1 - 3 * p2 + p3) * u3)
+  );
+}
+
+export function sampleCannonballZigzagPoint(
+  rawT: number,
+  viewportW: number,
+  viewportH: number,
+): CannonballZigzagSample {
+  const t = clamp(rawT, 0, 1);
+  const w = Math.max(320, viewportW);
+  const h = Math.max(320, viewportH);
+
+  const pts: ReadonlyArray<readonly [number, number]> = [
+    [0, 0],
+    [-0.25 * w, 0.16 * h],
+    [0.14 * w, 0.06 * h],
+    [-0.2 * w, 0.25 * h],
+    [0.16 * w, 0.03 * h],
+    [0.35 * w, -0.18 * h],
+  ];
+
+  const evalPos = (s: number): [number, number] => {
+    const cs = clamp(s, 0, 1);
+    const segCount = pts.length - 1;
+    const scaled = cs * segCount;
+    const idx = Math.min(segCount - 1, Math.floor(scaled));
+    const u = scaled - idx;
+    const p0 = pts[Math.max(0, idx - 1)];
+    const p1 = pts[idx];
+    const p2 = pts[Math.min(segCount, idx + 1)];
+    const p3 = pts[Math.min(segCount, idx + 2)];
+    return [catmullRom(p0[0], p1[0], p2[0], p3[0], u), catmullRom(p0[1], p1[1], p2[1], p3[1], u)];
+  };
+
+  const [dx, dy] = evalPos(t);
+  const eps = 0.012;
+  const [xPrev, yPrev] = evalPos(Math.max(0, t - eps));
+  const [xNext, yNext] = evalPos(Math.min(1, t + eps));
+  const vx = xNext - xPrev;
+  const vy = yNext - yPrev;
+  const angleDeg =
+    Math.hypot(vx, vy) > 0.01 ? Number(((Math.atan2(vy, vx) * 180) / Math.PI).toFixed(1)) : -35;
+
+  const scale = Number((1.02 + 0.62 * Math.pow(t, 1.35)).toFixed(3));
+  const opacity = t > 0.78 ? Number(Math.max(0, 1 - (t - 0.78) / 0.22).toFixed(3)) : 1;
+
+  return {
+    dx: Number(dx.toFixed(1)),
+    dy: Number(dy.toFixed(1)),
+    angleDeg,
+    scale,
+    opacity,
+  };
+}
+
 

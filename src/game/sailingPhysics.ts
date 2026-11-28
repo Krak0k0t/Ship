@@ -828,3 +828,62 @@ export function computeRakingShotMultiplier(
   return alignment >= 0.72 ? 1.55 : 1.0;
 }
 
+/**
+ * Returns compass bearing in degrees [0..359] from (fromX, fromZ) to (toX, toZ).
+ * 0 deg = North (-Z), 90 deg = East (+X), 180 deg = South (+Z), 270 deg = West (-X).
+ */
+export function computeCompassBearingDeg(
+  fromX: number,
+  fromZ: number,
+  toX: number,
+  toZ: number,
+): number {
+  const dx = toX - fromX;
+  const dz = toZ - fromZ;
+  if (Math.hypot(dx, dz) < 0.001) return 0;
+  const rad = Math.atan2(dx, -dz);
+  return Math.round(((rad * 180) / Math.PI + 360) % 360) % 360;
+}
+
+export interface WhirlpoolSlingshotResult {
+  charge: number;
+  boostTimer: number;
+  justTriggered: boolean;
+}
+
+/**
+ * Skimming inside a whirlpool's outer ring (outside its lethal core) charges slingshot momentum;
+ * breaking free while charged releases a tangential speed & ramming surge.
+ */
+export function stepWhirlpoolSlingshot(
+  prevCharge: number,
+  prevBoostTimer: number,
+  inWhirlpoolOuter: boolean,
+  inWhirlpoolCore: boolean,
+  dt: number,
+): WhirlpoolSlingshotResult {
+  const safeDt = Math.max(0, dt);
+  let boostTimer = Math.max(0, prevBoostTimer - safeDt);
+  let charge = Math.max(0, Math.min(1, prevCharge));
+  let justTriggered = false;
+
+  if (inWhirlpoolOuter && !inWhirlpoolCore) {
+    charge = Math.min(1, charge + safeDt * 0.65);
+  } else if (inWhirlpoolCore) {
+    charge = Math.max(0, charge - safeDt * 0.45);
+  } else {
+    if (charge >= 0.55) {
+      boostTimer = Math.max(boostTimer, 3.8);
+      justTriggered = true;
+    }
+    charge = 0;
+  }
+
+  return {
+    charge: Number(charge.toFixed(3)),
+    boostTimer: Number(boostTimer.toFixed(3)),
+    justTriggered,
+  };
+}
+
+

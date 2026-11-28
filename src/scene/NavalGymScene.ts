@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { NavalAudioEngine, type MusicCondition } from '../audio/navalAudio';
+import type { MusicCarouselState } from '../game/musicCatalog';
 import {
   ACT_SPECS,
   WEATHER_CYCLE,
@@ -27,6 +29,7 @@ import {
   MINE_COOLDOWN_SEC,
   computeBroadsideAlignment,
   computeBroadsideShot,
+  computeCompassBearingDeg,
   computePlungingRamBonus,
   computeRakingShotMultiplier,
   computeRockfallSplash,
@@ -38,6 +41,7 @@ import {
   sampleWaveHeight,
   stepSailLevel,
   stepShipState,
+  stepWhirlpoolSlingshot,
   triggerWaveSurge,
   resolveShipPairCollision,
   resolveStaticObstacleCollision,
@@ -54,17 +58,24 @@ import {
   type ShipState,
 } from '../game/sailingPhysics';
 import {
+  advanceWaveBounty,
   computeEndlessMutatorModifiers,
   computeRelicModifiers,
+  isInsideWindGust,
   pickEndlessMutators,
   pickRandomUnownedRelic,
   pickRouteChoices,
+  pickWaveBounty,
   resolveBoardingSpoils,
+  spawnWindGust,
   type BoardingSpoilChoice,
   type CaptainLogId,
   type EndlessMutatorId,
   type RunRelicId,
   type SeaRouteId,
+  type WaveBountyId,
+  type WaveBountyState,
+  type WindGustZone,
 } from '../game/voyageSystems';
 import {
   createDefaultRunMerchantBuffs,
@@ -107,6 +118,7 @@ import {
   type BestiaryId,
   type CaptainPerkId,
   type FigureheadId,
+  type HullModuleId,
   type ShipClassId,
 } from '../game/shipClasses';
 import {
@@ -155,6 +167,7 @@ import {
   buildSeagullFlock,
   buildShadowStraitBuoy,
   buildStormConductorBuoy,
+  buildStormEyeZone,
   buildStormRiftPillar,
   buildSunkenBellBuoy,
   buildSunkenHulk,
@@ -172,6 +185,7 @@ import {
   type BuiltSeaFortress,
   type BuiltSecretProp,
   type BuiltShip,
+  type BuiltStormEyeZone,
   type BuiltWaypointBeacon,
   type BuiltWhirlpool,
   type BuiltWreckageCluster,
@@ -231,6 +245,7 @@ export interface HudSnapshot {
   mineCooldown: number;
   shipClass: ShipClassId;
   equippedFigurehead: FigureheadId;
+  equippedHullModule: HullModuleId;
   milesSailed: number;
   shotsFired: number;
   shotsHit: number;
@@ -251,6 +266,10 @@ export interface HudSnapshot {
   convoyHp: number | null;
   convoyMaxHp: number | null;
   treasureDistMeters: number | null;
+  treasureBearingDeg: number | null;
+  windGustActive: boolean;
+  vortexBoostActive: boolean;
+  waveBounty: WaveBountyState | null;
 }
 
 export type SceneMode = 'title' | 'playing' | 'paused' | 'victory' | 'defeat';
@@ -336,6 +355,8 @@ interface EnemyShip {
   burnTickAccum: number;
   fireSpawnTimer: number;
   wakeTimer: number;
+  isBountyCaptain?: boolean;
+  isBountyBeacon?: boolean;
 }
 
 interface WreckageSite {
@@ -413,7 +434,9 @@ interface WhirlpoolZone {
 }
 
 interface Projectile {
-  mesh: THREE.Mesh;
+  slot: number;
+  scale: number;
+  colorHex: number;
   x: number;
   y: number;
   z: number;
@@ -429,17 +452,37 @@ interface Projectile {
   trail: Array<{ x: number; y: number; z: number }>;
 }
 
-interface Particle3D {
-  mesh: THREE.Mesh;
+interface InstBurstParticle {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
   vx: number;
   vy: number;
   vz: number;
   life: number;
   maxLife: number;
-  rotX?: number;
-  rotY?: number;
-  rotZ?: number;
-  gravity?: number;
+  r: number;
+  g: number;
+  b: number;
+}
+
+interface InstSplinterParticle {
+  active: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  ry: number;
+  rz: number;
+  rvx: number;
+  rvy: number;
+  rvz: number;
+  life: number;
+  maxLife: number;
 }
 
 interface FoamPointParticle {
@@ -510,8 +553,11 @@ export class NavalGymScene {
   private camera: THREE.PerspectiveCamera;
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
+  private smaaPass: SMAAPass | null = null;
   private envTexture: THREE.Texture | null = null;
   private isSoftwareGl = false;
+  private isMobileDevice = false;
+  private inputMode: 'touch' | 'keyboard' = 'keyboard';
 
   private vfxCanvas: HTMLCanvasElement;
   private vfxCtx: CanvasRenderingContext2D;
@@ -525,6 +571,8 @@ export class NavalGymScene {
   private hemiLight!: THREE.HemisphereLight;
   private sunLight!: THREE.DirectionalLight;
   private sternLight: THREE.PointLight | null = null;
+  private flashLight: THREE.PointLight | null = null;
+  private flashLightIntensity = 0;
   private headlands: HeadlandBeacon[] = [];
   private headlandObstacles: Array<{ x: number; z: number; radius: number }> = [];
   private lighthouseRelic: {
@@ -579,6 +627,7 @@ export class NavalGymScene {
   private triggeredSecrets = new Set<SecretQuestId>();
   private reefDamageCooldown = 0;
   private enemyPairCooldowns = new Map<string, number>();
+  private reduceEffects = false;
 
   private playerBuilt!: BuiltShip;
   private ship: ShipState = createInitialShipState();
@@ -592,6 +641,7 @@ export class NavalGymScene {
   private equippedCrest: ShipCrestId = 'corsair';
   private shipClass: ShipClassId = 'sloop';
   private equippedFigurehead: FigureheadId = 'none';
+  private equippedHullModule: HullModuleId = 'standard';
   private unlockedPerks: CaptainPerkId[] = [];
   private bindings: KeyBindings = { ...DEFAULT_KEY_BINDINGS };
   private graphicsQuality: GraphicsQuality = 'high';
@@ -608,7 +658,7 @@ export class NavalGymScene {
   private baseActWaveHeight = ACT_SPECS[1].waveHeight;
   private baseActWindSpeed = ACT_SPECS[1].windSpeed;
   private language: LanguageCode = 'en';
-  private bloomStrength = 0.26;
+  private bloomStrength = 0.18;
 
   private enemies: EnemyShip[] = [];
   private mortarZones: MortarTargetZone[] = [];
@@ -621,13 +671,35 @@ export class NavalGymScene {
   private propIdSeq = 1;
   private whirlpools: WhirlpoolZone[] = [];
   private projectiles: Projectile[] = [];
-  private particles: Particle3D[] = [];
   private floatingTexts: FloatingText[] = [];
   private flashRings: FlashRing[] = [];
   private wakeNodes: WakeNode[] = [];
   private smokePuffs: SmokePuff3D[] = [];
-  private particlePool: THREE.Mesh[] = [];
   private smokePuffPool: Array<{ mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }> = [];
+  private readonly maxInstBurst = 220;
+  private readonly maxInstSplinter = 140;
+  private readonly maxInstProjectiles = 160;
+  private instBurstMesh!: THREE.InstancedMesh;
+  private instSplinterMesh!: THREE.InstancedMesh;
+  private instProjMesh!: THREE.InstancedMesh;
+  private instBurstMat!: THREE.MeshBasicMaterial;
+  private instSplinterMat!: THREE.MeshStandardMaterial;
+  private instProjMat!: THREE.MeshBasicMaterial;
+  private instBurstPool: InstBurstParticle[] = [];
+  private instSplinterPool: InstSplinterParticle[] = [];
+  private freeProjSlots: number[] = [];
+  private projColorDirty = false;
+  private instBurstCursor = 0;
+  private instSplinterCursor = 0;
+  private playerMixer: THREE.AnimationMixer | null = null;
+  private playerAnimActions: Partial<Record<'idle' | 'sail' | 'combat' | 'surge', THREE.AnimationAction>> = {};
+  private activePlayerAnim: 'idle' | 'sail' | 'combat' | 'surge' = 'idle';
+  private recentCombatTimer = 0;
+  private readonly tmpDummy = new THREE.Object3D();
+  private readonly tmpColor = new THREE.Color();
+  private vortexCharge = 0;
+  private vortexBoostTimer = 0;
+  private stormEyeZone: { x: number; z: number; built: BuiltStormEyeZone; holdAccum: number } | null = null;
   private smokeSpawnTimer = 0;
   private bowSprayTimer = 0;
   private activeEncounterModal: 'wreckage' | 'merchant' | 'route' | 'mutator' | 'boarding' | null = null;
@@ -693,21 +765,16 @@ export class NavalGymScene {
 
   // Shared GPU geometries & material caches (prevents runtime GC & shader recompiles)
   private readonly sharedBurstGeo = new THREE.DodecahedronGeometry(0.24, 0);
-  private readonly sharedBurstMats = new Map<number, THREE.MeshBasicMaterial>();
   private readonly sharedSplinterGeo = new THREE.BoxGeometry(0.11, 0.06, 0.52);
-  private readonly sharedSplinterMats = [0x6e3f24, 0x8e5632, 0x4b2916].map(
-    (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85, metalness: 0.05 }),
-  );
   private readonly sharedSmokeGeo = new THREE.DodecahedronGeometry(1.15, 1);
   private readonly sharedBallGeo = new THREE.SphereGeometry(0.28, 8, 8);
-  private readonly sharedBallCrestGeo = new THREE.SphereGeometry(0.36, 10, 8);
-  private readonly sharedBallMats = new Map<number, THREE.MeshBasicMaterial>();
   private readonly sharedMineKegGeo = new THREE.CylinderGeometry(0.62, 0.56, 1.15, 10);
   private readonly sharedMineBandGeo = new THREE.TorusGeometry(0.62, 0.06, 6, 12);
   private readonly sharedMineEmberGeo = new THREE.OctahedronGeometry(0.26, 0);
   private readonly sharedMineKegMat = new THREE.MeshStandardMaterial({ color: 0x3b261d, roughness: 0.78 });
   private readonly sharedMineBandMat = new THREE.MeshStandardMaterial({ color: 0x262c38, metalness: 0.85, roughness: 0.38 });
   private readonly maxFoamParticles = 640;
+  private activeFoamLimit = 480;
   private foamPool: FoamPointParticle[] = [];
   private foamCursor = 0;
   private foamPoints!: THREE.Points;
@@ -722,6 +789,10 @@ export class NavalGymScene {
   private cachedRadarCx = 0;
   private cachedRadarCy = 0;
   private cachedRadarR = 0;
+  private radarStaticCanvas: HTMLCanvasElement | null = null;
+  private radarStaticRadius = 0;
+  private readonly aimPtsOuter: Array<{ x: number; y: number }> = Array.from({ length: 13 }, () => ({ x: 0, y: 0 }));
+  private readonly aimPtsInner: Array<{ x: number; y: number }> = Array.from({ length: 13 }, () => ({ x: 0, y: 0 }));
   private foamPosAttr!: THREE.BufferAttribute;
   private foamColAttr!: THREE.BufferAttribute;
   private foamSizeAttr!: THREE.BufferAttribute;
@@ -777,6 +848,13 @@ export class NavalGymScene {
   private screenShake = 0;
   private hitstopTimer = 0;
   private wakeSpawnTimer = 0;
+  private windGust: WindGustZone | null = null;
+  private windGustSpawnTimer = 6.5;
+  private windGustSeq = 1;
+  private windGustRiddenCount = 0;
+  private wasInWindGust = false;
+  private windGustBountyAccum = 0;
+  private waveBounty: WaveBountyState | null = pickWaveBounty(1, 1, 0.15);
 
   private mode: SceneMode = 'title';
   private audio = new NavalAudioEngine();
@@ -903,10 +981,12 @@ export class NavalGymScene {
       this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(w, h),
         this.bloomStrength,
-        0.32,
-        0.98,
+        0.28,
+        1.08,
       );
       this.composer.addPass(this.bloomPass);
+      this.smaaPass = new SMAAPass();
+      this.composer.addPass(this.smaaPass);
       this.composer.addPass(new OutputPass());
     }
 
@@ -924,10 +1004,10 @@ export class NavalGymScene {
   }
 
   private setupLighting(): void {
-    this.hemiLight = new THREE.HemisphereLight(0x9bb5ff, 0x2b3e6e, 1.08);
+    this.hemiLight = new THREE.HemisphereLight(0x9bb5ff, 0x2b3e6e, 0.92);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffc680, 1.42);
+    this.sunLight = new THREE.DirectionalLight(0xffc680, 1.18);
     this.sunLight.position.set(-58, 46, -92);
     this.sunLight.castShadow = !this.isSoftwareGl;
     this.sunLight.shadow.mapSize.set(2048, 2048);
@@ -948,6 +1028,11 @@ export class NavalGymScene {
     const moonRim = new THREE.DirectionalLight(0xaec6ff, 0.36);
     moonRim.position.set(36, 72, 64);
     this.scene.add(moonRim);
+
+    // Pooled transient combat flash light for broadside blasts, explosions & storm lightning
+    this.flashLight = new THREE.PointLight(0xffaa48, 0, 28, 2);
+    this.flashLight.castShadow = false;
+    this.scene.add(this.flashLight);
   }
 
   private setupEnvironment(): void {
@@ -965,11 +1050,159 @@ export class NavalGymScene {
     this.seaMesh.receiveShadow = !this.isSoftwareGl;
     this.scene.add(this.seaMesh);
 
+    this.setupInstancedParticles();
     this.setupFoamPointsSystem();
     this.seagullFlock = buildSeagullFlock(8);
     this.scene.add(this.seagullFlock.group);
 
     this.rebuildActArena(this.act);
+  }
+
+  private setupInstancedParticles(): void {
+    this.instBurstMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    this.instBurstMesh = new THREE.InstancedMesh(
+      this.sharedBurstGeo,
+      this.instBurstMat,
+      this.maxInstBurst,
+    );
+    this.instBurstMesh.frustumCulled = false;
+    this.instBurstMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+    this.instSplinterMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.85,
+      metalness: 0.05,
+    });
+    this.instSplinterMesh = new THREE.InstancedMesh(
+      this.sharedSplinterGeo,
+      this.instSplinterMat,
+      this.maxInstSplinter,
+    );
+    this.instSplinterMesh.frustumCulled = false;
+    this.instSplinterMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
+    this.tmpDummy.position.set(0, -999, 0);
+    this.tmpDummy.scale.setScalar(0);
+    this.tmpDummy.updateMatrix();
+
+    this.instBurstPool = [];
+    this.tmpColor.setHex(0xffb84d);
+    for (let i = 0; i < this.maxInstBurst; i += 1) {
+      this.instBurstPool.push({
+        active: false,
+        x: 0,
+        y: -999,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        life: 0,
+        maxLife: 1,
+        r: 1,
+        g: 0.72,
+        b: 0.3,
+      });
+      this.instBurstMesh.setMatrixAt(i, this.tmpDummy.matrix);
+      this.instBurstMesh.setColorAt(i, this.tmpColor);
+    }
+    this.instBurstMesh.instanceMatrix.needsUpdate = true;
+    if (this.instBurstMesh.instanceColor) this.instBurstMesh.instanceColor.needsUpdate = true;
+
+    const oakPalette = [0x6e3f24, 0x8e5632, 0x4b2916];
+    this.instSplinterPool = [];
+    for (let i = 0; i < this.maxInstSplinter; i += 1) {
+      this.instSplinterPool.push({
+        active: false,
+        x: 0,
+        y: -999,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        rx: 0,
+        ry: 0,
+        rz: 0,
+        rvx: 0,
+        rvy: 0,
+        rvz: 0,
+        life: 0,
+        maxLife: 1,
+      });
+      this.instSplinterMesh.setMatrixAt(i, this.tmpDummy.matrix);
+      this.tmpColor.setHex(oakPalette[i % oakPalette.length]);
+      this.instSplinterMesh.setColorAt(i, this.tmpColor);
+    }
+    this.instSplinterMesh.instanceMatrix.needsUpdate = true;
+    if (this.instSplinterMesh.instanceColor) this.instSplinterMesh.instanceColor.needsUpdate = true;
+
+    this.instProjMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    this.instProjMesh = new THREE.InstancedMesh(
+      this.sharedBallGeo,
+      this.instProjMat,
+      this.maxInstProjectiles,
+    );
+    this.instProjMesh.frustumCulled = false;
+    this.instProjMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.freeProjSlots = [];
+    this.tmpColor.setHex(0xffffff);
+    for (let i = this.maxInstProjectiles - 1; i >= 0; i -= 1) {
+      this.freeProjSlots.push(i);
+      this.instProjMesh.setMatrixAt(i, this.tmpDummy.matrix);
+      this.instProjMesh.setColorAt(i, this.tmpColor);
+    }
+    this.instProjMesh.instanceMatrix.needsUpdate = true;
+    if (this.instProjMesh.instanceColor) this.instProjMesh.instanceColor.needsUpdate = true;
+
+    this.scene.add(this.instBurstMesh);
+    this.scene.add(this.instSplinterMesh);
+    this.scene.add(this.instProjMesh);
+  }
+
+  private acquireProjectileSlot(
+    x: number,
+    y: number,
+    z: number,
+    scale: number,
+    colorHex: number,
+  ): number | null {
+    const slot = this.freeProjSlots.pop();
+    if (slot === undefined) return null;
+    this.tmpDummy.position.set(x, y, z);
+    this.tmpDummy.rotation.set(0, 0, 0);
+    this.tmpDummy.scale.setScalar(scale);
+    this.tmpDummy.updateMatrix();
+    this.instProjMesh.setMatrixAt(slot, this.tmpDummy.matrix);
+    this.tmpColor.setHex(colorHex);
+    this.instProjMesh.setColorAt(slot, this.tmpColor);
+    this.instProjMesh.instanceMatrix.needsUpdate = true;
+    this.projColorDirty = true;
+    return slot;
+  }
+
+  private releaseProjectileSlot(slot: number): void {
+    this.tmpDummy.position.set(0, -999, 0);
+    this.tmpDummy.rotation.set(0, 0, 0);
+    this.tmpDummy.scale.setScalar(0);
+    this.tmpDummy.updateMatrix();
+    this.instProjMesh.setMatrixAt(slot, this.tmpDummy.matrix);
+    this.instProjMesh.instanceMatrix.needsUpdate = true;
+    this.freeProjSlots.push(slot);
+  }
+
+  private triggerFlashLight(
+    x: number,
+    y: number,
+    z: number,
+    colorHex: number,
+    intensity: number,
+  ): void {
+    if (!this.flashLight) return;
+    if (intensity >= this.flashLightIntensity * 0.65) {
+      this.flashLight.position.set(x, y, z);
+      this.flashLight.color.setHex(colorHex);
+      this.flashLightIntensity = Math.min(8.5, intensity);
+      this.flashLight.intensity = this.flashLightIntensity;
+    }
   }
 
   private setupFoamPointsSystem(): void {
@@ -1075,8 +1308,9 @@ export class NavalGymScene {
     gravity?: number;
     onWater?: boolean;
   }): void {
-    const p = this.foamPool[this.foamCursor];
-    this.foamCursor = (this.foamCursor + 1) % this.maxFoamParticles;
+    const limit = Math.max(1, Math.min(this.maxFoamParticles, this.activeFoamLimit));
+    const p = this.foamPool[this.foamCursor % limit];
+    this.foamCursor = (this.foamCursor + 1) % limit;
     p.active = true;
     p.x = opts.x;
     p.y = opts.y;
@@ -1136,7 +1370,7 @@ export class NavalGymScene {
     this.lighthouseCenter = null;
     for (let i = 0; i < actSpec.headlands.length; i += 1) {
       const hSpec = actSpec.headlands[i];
-      const built = buildEngravedHeadland(hSpec.x, hSpec.z, hSpec.lighthouse);
+      const built = buildEngravedHeadland(hSpec.x, hSpec.z, hSpec.lighthouse, actId === 3);
       this.scene.add(built.group);
       this.headlands.push(built);
       this.headlandObstacles.push({ x: hSpec.x, z: hSpec.z, radius: 12.2 });
@@ -1279,12 +1513,163 @@ export class NavalGymScene {
   private setupPlayerAndFleet(): void {
     this.playerBuilt = buildCorsairShip({ isEnemy: false, scale: 1 });
     this.playerBuilt.setUpgradeTier(getTotalUpgradeLevel(this.upgrades));
-    this.sternLight = new THREE.PointLight(0xffb454, 4.6, 20, 2);
-    this.sternLight.position.set(0, 2.55, 3.85);
+    this.playerBuilt.setShipLoadoutStyle?.(
+      this.shipClass,
+      this.equippedFigurehead,
+      this.equippedHullModule,
+    );
+    this.sternLight = new THREE.PointLight(0xffb454, 1.9, 13, 2);
+    this.sternLight.position.set(0, 2.85, 3.85);
     this.playerBuilt.visualBody.add(this.sternLight);
     this.scene.add(this.playerBuilt.root);
+    this.setupPlayerAnimationMixer();
     this.spawnEnemiesForDifficulty();
     this.spawnArenaBarrels();
+  }
+
+  private setupPlayerAnimationMixer(): void {
+    this.playerMixer?.stopAllAction();
+    if (this.playerBuilt?.visualBody) {
+      this.playerMixer?.uncacheRoot(this.playerBuilt.visualBody);
+    }
+    this.playerMixer = new THREE.AnimationMixer(this.playerBuilt.visualBody);
+    this.playerAnimActions = {};
+
+    const makeQuatTrack = (
+      nodeName: string,
+      times: number[],
+      eulers: Array<[number, number, number]>,
+    ): THREE.QuaternionKeyframeTrack => {
+      const values: number[] = [];
+      const q = new THREE.Quaternion();
+      const e = new THREE.Euler();
+      for (const [rx, ry, rz] of eulers) {
+        e.set(rx, ry, rz);
+        q.setFromEuler(e);
+        values.push(q.x, q.y, q.z, q.w);
+      }
+      return new THREE.QuaternionKeyframeTrack(`${nodeName}.quaternion`, times, values);
+    };
+
+    const idleClip = new THREE.AnimationClip('idle', 4.0, [
+      makeQuatTrack('rigPivot', [0, 1.0, 2.0, 3.0, 4.0], [
+        [0, 0, -0.012],
+        [0.006, 0, 0.012],
+        [0, 0, 0.014],
+        [-0.006, 0, -0.01],
+        [0, 0, -0.012],
+      ]),
+      makeQuatTrack('sailPivot', [0, 2.0, 4.0], [
+        [0, -0.014, 0],
+        [0, 0.014, 0],
+        [0, -0.014, 0],
+      ]),
+      makeQuatTrack('helmPivot', [0, 2.0, 4.0], [
+        [0, 0, -0.08],
+        [0, 0, 0.08],
+        [0, 0, -0.08],
+      ]),
+      makeQuatTrack('pennantPivot', [0, 1.0, 2.0, 3.0, 4.0], [
+        [0, -0.08, 0],
+        [0.02, 0.09, 0],
+        [0, -0.07, 0],
+        [-0.02, 0.08, 0],
+        [0, -0.08, 0],
+      ]),
+    ]);
+
+    const sailClip = new THREE.AnimationClip('sail', 2.4, [
+      makeQuatTrack('rigPivot', [0, 0.6, 1.2, 1.8, 2.4], [
+        [0.01, 0, -0.022],
+        [0.016, 0, 0.02],
+        [0.01, 0, 0.024],
+        [0.005, 0, -0.018],
+        [0.01, 0, -0.022],
+      ]),
+      makeQuatTrack('sailPivot', [0, 1.2, 2.4], [
+        [0, -0.032, 0],
+        [0, 0.032, 0],
+        [0, -0.032, 0],
+      ]),
+      makeQuatTrack('helmPivot', [0, 0.8, 1.6, 2.4], [
+        [0, 0, -0.15],
+        [0, 0, 0.16],
+        [0, 0, -0.12],
+        [0, 0, -0.15],
+      ]),
+      makeQuatTrack('pennantPivot', [0, 0.6, 1.2, 1.8, 2.4], [
+        [0, -0.18, 0],
+        [0.03, 0.2, 0],
+        [0, -0.19, 0],
+        [-0.03, 0.18, 0],
+        [0, -0.18, 0],
+      ]),
+    ]);
+
+    const combatClip = new THREE.AnimationClip('combat', 1.6, [
+      makeQuatTrack('rigPivot', [0, 0.4, 0.8, 1.2, 1.6], [
+        [0.014, 0, -0.034],
+        [-0.012, 0, 0.034],
+        [0.016, 0, 0.028],
+        [-0.01, 0, -0.03],
+        [0.014, 0, -0.034],
+      ]),
+      makeQuatTrack('sailPivot', [0, 0.8, 1.6], [
+        [0, -0.048, 0],
+        [0, 0.048, 0],
+        [0, -0.048, 0],
+      ]),
+      makeQuatTrack('helmPivot', [0, 0.4, 0.8, 1.2, 1.6], [
+        [0, 0, -0.32],
+        [0, 0, 0.34],
+        [0, 0, -0.26],
+        [0, 0, 0.28],
+        [0, 0, -0.32],
+      ]),
+      makeQuatTrack('pennantPivot', [0, 0.4, 0.8, 1.2, 1.6], [
+        [0, -0.25, 0],
+        [0.04, 0.26, 0],
+        [0, -0.24, 0],
+        [-0.04, 0.25, 0],
+        [0, -0.25, 0],
+      ]),
+    ]);
+
+    const surgeClip = new THREE.AnimationClip('surge', 1.0, [
+      makeQuatTrack('rigPivot', [0, 0.25, 0.5, 0.75, 1.0], [
+        [0.035, 0, -0.045],
+        [-0.028, 0, 0.045],
+        [0.032, 0, 0.038],
+        [-0.025, 0, -0.04],
+        [0.035, 0, -0.045],
+      ]),
+      makeQuatTrack('sailPivot', [0, 0.5, 1.0], [
+        [0.02, -0.06, 0],
+        [-0.015, 0.06, 0],
+        [0.02, -0.06, 0],
+      ]),
+      makeQuatTrack('helmPivot', [0, 0.5, 1.0], [
+        [0, 0, -0.42],
+        [0, 0, 0.42],
+        [0, 0, -0.42],
+      ]),
+      makeQuatTrack('pennantPivot', [0, 0.25, 0.5, 0.75, 1.0], [
+        [0, -0.34, 0],
+        [0.06, 0.36, 0],
+        [0, -0.34, 0],
+        [-0.06, 0.36, 0],
+        [0, -0.34, 0],
+      ]),
+    ]);
+
+    this.playerAnimActions = {
+      idle: this.playerMixer.clipAction(idleClip),
+      sail: this.playerMixer.clipAction(sailClip),
+      combat: this.playerMixer.clipAction(combatClip),
+      surge: this.playerMixer.clipAction(surgeClip),
+    };
+    this.activePlayerAnim = 'idle';
+    this.playerAnimActions.idle?.play();
   }
 
   private spawnArenaBarrels(): void {
@@ -1456,6 +1841,7 @@ export class NavalGymScene {
       {
         shipClass: this.shipClass,
         figurehead: this.equippedFigurehead,
+        hullModule: this.equippedHullModule,
         crestId: this.equippedCrest,
         perks: this.unlockedPerks,
         morale: this.morale,
@@ -1499,28 +1885,6 @@ export class NavalGymScene {
       ),
       surgeCooldown: Number((base.surgeCooldown * relicMods.cooldownMult).toFixed(2)),
     };
-  }
-
-  private acquireParticleMesh(geo: THREE.BufferGeometry, mat: THREE.Material): THREE.Mesh {
-    const recycled = this.particlePool.pop();
-    if (recycled) {
-      recycled.geometry = geo;
-      recycled.material = mat;
-      recycled.scale.setScalar(1);
-      recycled.rotation.set(0, 0, 0);
-      this.scene.add(recycled);
-      return recycled;
-    }
-    const mesh = new THREE.Mesh(geo, mat);
-    this.scene.add(mesh);
-    return mesh;
-  }
-
-  private releaseParticleMesh(mesh: THREE.Mesh): void {
-    this.scene.remove(mesh);
-    if (this.particlePool.length < 180) {
-      this.particlePool.push(mesh);
-    }
   }
 
   private acquireSmokePuff(colorHex: number): { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial } {
@@ -1695,12 +2059,85 @@ export class NavalGymScene {
     }
   }
 
+  private syncWaveBountyGoals(): void {
+    if (this.stormEyeZone) {
+      this.scene.remove(this.stormEyeZone.built.group);
+      this.stormEyeZone = null;
+    }
+    if (!this.waveBounty) return;
+
+    if (this.waveBounty.id === 'huntCaptain') {
+      const capTarget =
+        this.enemies.find((e) => e.alive && !e.isBoss && e.archetype !== 'seafort' && e.archetype !== 'kraken') ??
+        this.enemies.find((e) => e.alive);
+      if (capTarget) {
+        capTarget.isBountyCaptain = true;
+        capTarget.hp = Math.round(capTarget.hp * 1.25);
+        capTarget.maxHp = capTarget.hp;
+        capTarget.built.setCrestGlow(true);
+      }
+    } else if (this.waveBounty.id === 'destroyBeacon') {
+      const candidates: Array<[number, number]> = [
+        [24, -24],
+        [-28, -32],
+        [34, 18],
+        [-34, 16],
+      ];
+      let bx = 24;
+      let bz = -24;
+      for (const [cx, cz] of candidates) {
+        if (this.headlandObstacles.every((obs) => Math.hypot(cx - obs.x, cz - obs.z) > 20)) {
+          bx = cx;
+          bz = cz;
+          break;
+        }
+      }
+      const spec = DIFFICULTY_SPECS[this.difficulty];
+      const beaconEnemy = this.createEnemyShip({
+        id: 8000 + this.wave * 10,
+        archetype: 'seafort',
+        scale: 0.72,
+        x: bx,
+        z: bz,
+        hp: Math.round(78 * spec.enemyHpMultiplier),
+        speed: 0,
+        orbitRadius: 999,
+        orbitAngle: 0,
+        fireTimer: 3.1,
+      });
+      beaconEnemy.isBountyBeacon = true;
+      this.enemies.push(beaconEnemy);
+      this.targetShips += 1;
+    } else if (this.waveBounty.id === 'stormHold') {
+      const candidates: Array<[number, number]> = [
+        [0, -28],
+        [28, -14],
+        [-28, -14],
+        [0, 18],
+      ];
+      let zx = 0;
+      let zz = -28;
+      for (const [cx, cz] of candidates) {
+        if (this.headlandObstacles.every((obs) => Math.hypot(cx - obs.x, cz - obs.z) > 22)) {
+          zx = cx;
+          zz = cz;
+          break;
+        }
+      }
+      const built = buildStormEyeZone(22);
+      built.group.position.set(zx, 0, zz);
+      this.scene.add(built.group);
+      this.stormEyeZone = { x: zx, z: zz, built, holdAccum: 0 };
+    }
+  }
+
   private spawnEnemiesForDifficulty(): void {
     for (const e of this.enemies) {
       this.scene.remove(e.built.root);
     }
     this.enemies = [];
     this.wave = 1;
+    this.waveBounty = pickWaveBounty(1, this.act, Math.random());
 
     const spec = DIFFICULTY_SPECS[this.difficulty];
     const actSpec = ACT_SPECS[this.act];
@@ -1745,6 +2182,7 @@ export class NavalGymScene {
         }),
       );
     }
+    this.syncWaveBountyGoals();
   }
 
   private spawnWave2Flagship(): void {
@@ -1753,6 +2191,7 @@ export class NavalGymScene {
     }
     this.enemies = [];
     this.wave = 2;
+    this.waveBounty = pickWaveBounty(2, this.act, Math.random());
 
     const spec = DIFFICULTY_SPECS[this.difficulty];
     const actSpec = ACT_SPECS[this.act];
@@ -1842,6 +2281,7 @@ export class NavalGymScene {
       );
     }
 
+    this.syncWaveBountyGoals();
     this.audio.playBossHorn();
     this.screenShake = Math.max(this.screenShake, 0.72);
     this.lightningAlpha = Math.max(this.lightningAlpha, 0.58);
@@ -1857,6 +2297,7 @@ export class NavalGymScene {
     }
     this.enemies = [];
     this.wave += 1;
+    this.waveBounty = pickWaveBounty(this.wave, this.act, Math.random());
 
     const spec = DIFFICULTY_SPECS[this.difficulty];
     const scaleFactor = 1 + (this.wave - 1) * 0.14;
@@ -1965,6 +2406,7 @@ export class NavalGymScene {
       );
     }
 
+    this.syncWaveBountyGoals();
     this.updateMusicCondition();
     this.emitHud();
   }
@@ -2281,18 +2723,108 @@ export class NavalGymScene {
     this.audio.setMasterVolume(vol);
   }
 
+  public setReduceEffects(enabled: boolean): void {
+    this.reduceEffects = enabled;
+    if (enabled) {
+      this.screenShake = 0;
+      this.lightningAlpha = 0;
+    }
+  }
+
+  public playUiClick(): void {
+    this.audio.playUiClick();
+  }
+
   public playUiHover(): void {
     this.audio.playUiHover();
+  }
+
+  public playGramophoneClick(): void {
+    this.audio.playGramophoneClick();
   }
 
   public playSliderRustle(): void {
     this.audio.playSliderRustle();
   }
 
+  public getMusicState(): MusicCarouselState {
+    return this.audio.getMusicState();
+  }
+
+  public subscribeMusicState(cb: (state: MusicCarouselState) => void): () => void {
+    return this.audio.subscribeMusicState(cb);
+  }
+
+  public selectMusicTrack(index: number): void {
+    this.audio.selectMusicTrack(index);
+  }
+
+  public nextMusicTrack(): void {
+    this.audio.nextMusicTrack();
+  }
+
+  public prevMusicTrack(): void {
+    this.audio.prevMusicTrack();
+  }
+
+  public toggleMusicPlay(): void {
+    this.audio.toggleMusicPlay();
+  }
+
+  public setMusicVolume(vol: number): void {
+    this.audio.setMusicVolume(vol);
+  }
+
+  private advanceBountyProgress(kind: WaveBountyId, amount = 1): void {
+    if (this.mode !== 'playing' || !this.waveBounty) return;
+    const { nextState, justCompleted } = advanceWaveBounty(this.waveBounty, kind, amount);
+    this.waveBounty = nextState;
+    if (justCompleted && nextState) {
+      const gold = Math.round(nextState.doubloonsReward * this.playerStats.doubloonGainMult);
+      this.runDoubloonsBonus += gold;
+      this.morale = Math.min(100, this.morale + nextState.moraleReward);
+      this.score += 180;
+      this.recomputePlayerStats();
+      this.audio.playPickup();
+      this.emitWorldCoinFly(this.ship.x, this.ship.heave + 2.4, this.ship.z, 6);
+      this.spawnFloatingText(
+        this.ship.x,
+        this.ship.heave + 5.8,
+        this.ship.z,
+        `+${gold}g · +${nextState.moraleReward} ${this.et().moraleLabel}`,
+        '#54F2A8',
+        1.22,
+      );
+      this.setCallout(this.et().waveBountyCompletedCallout, 3.2);
+    }
+  }
+
+  public syncExternalState(state: { isMobile: boolean; inputMode: 'touch' | 'keyboard' }): void {
+    this.isMobileDevice = state.isMobile;
+    this.inputMode = state.inputMode;
+    this.setGraphicsQuality(this.graphicsQuality);
+  }
+
   public setGraphicsQuality(quality: GraphicsQuality): void {
     this.graphicsQuality = quality;
     const preset = GRAPHICS_PRESETS[quality] ?? GRAPHICS_PRESETS.high;
-    const pr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, preset.pixelRatioCap);
+    this.activeFoamLimit =
+      quality === 'low' ? 180 : quality === 'medium' ? 320 : quality === 'high' ? 480 : 640;
+    this.foamCursor = this.foamCursor % this.activeFoamLimit;
+    if (this.foamPosAttr && this.foamAlphaAttr) {
+      const posArr = this.foamPosAttr.array as Float32Array;
+      const alphaArr = this.foamAlphaAttr.array as Float32Array;
+      for (let i = this.activeFoamLimit; i < this.maxFoamParticles; i += 1) {
+        if (this.foamPool[i]) this.foamPool[i].active = false;
+        alphaArr[i] = 0;
+        posArr[i * 3 + 1] = -999;
+      }
+      this.foamPosAttr.needsUpdate = true;
+      this.foamAlphaAttr.needsUpdate = true;
+    }
+    this.foamGeometry?.setDrawRange(0, this.activeFoamLimit);
+    const prCap = this.isMobileDevice ? Math.min(preset.pixelRatioCap, 1.5) : preset.pixelRatioCap;
+    const pr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, prCap);
     this.renderer.setPixelRatio(pr);
     if (this.foamMaterial?.uniforms?.uPixelRatio) {
       this.foamMaterial.uniforms.uPixelRatio.value = pr;
@@ -2319,7 +2851,10 @@ export class NavalGymScene {
       }
     }
     if (this.bloomPass) {
-      this.bloomPass.enabled = preset.bloomEnabled;
+      this.bloomPass.enabled = !this.isMobileDevice && preset.bloomEnabled;
+    }
+    if (this.smaaPass) {
+      this.smaaPass.enabled = !this.isMobileDevice && quality !== 'low';
     }
     this.handleResize();
   }
@@ -2328,12 +2863,14 @@ export class NavalGymScene {
     shipClass: ShipClassId,
     figurehead: FigureheadId,
     perks: CaptainPerkId[],
+    hullModule: HullModuleId = this.equippedHullModule,
   ): void {
     this.shipClass = shipClass;
     this.equippedFigurehead = figurehead;
+    this.equippedHullModule = hullModule;
     this.unlockedPerks = [...perks];
     this.recomputePlayerStats();
-    this.playerBuilt?.setShipLoadoutStyle?.(shipClass, figurehead);
+    this.playerBuilt?.setShipLoadoutStyle?.(shipClass, figurehead, hullModule);
     if (this.mode === 'title') {
       this.hullMaxHp = this.playerStats.maxHp;
       this.hullHp = this.playerStats.maxHp;
@@ -2521,7 +3058,14 @@ export class NavalGymScene {
     this.mutatorChoices = [];
     this.pendingNextWaveMode = null;
     this.pendingBoardingTargetId = null;
+    this.windGust = null;
+    this.windGustSpawnTimer = 6.5;
+    this.windGustRiddenCount = 0;
+    this.wasInWindGust = false;
+    this.windGustBountyAccum = 0;
     this.waveGoldBonusMult = 1;
+    this.vortexCharge = 0;
+    this.vortexBoostTimer = 0;
     this.treasureSpot = null;
     this.oilSlicks = [];
     this.lightningArcs = [];
@@ -2601,7 +3145,11 @@ export class NavalGymScene {
     this.clearVfx();
     this.playerBuilt?.setUpgradeTier(getTotalUpgradeLevel(this.upgrades));
     this.playerBuilt?.setCrestStyle?.(this.equippedCrest);
-    this.playerBuilt?.setShipLoadoutStyle?.(this.shipClass, this.equippedFigurehead);
+    this.playerBuilt?.setShipLoadoutStyle?.(
+      this.shipClass,
+      this.equippedFigurehead,
+      this.equippedHullModule,
+    );
     this.playerBuilt?.setHullDamageRatio?.(1);
     this.spawnEnemiesForDifficulty();
     this.spawnArenaBarrels();
@@ -2614,8 +3162,7 @@ export class NavalGymScene {
   }
 
   private clearVfx(): void {
-    for (const p of this.projectiles) this.scene.remove(p.mesh);
-    for (const pt of this.particles) this.releaseParticleMesh(pt.mesh);
+    for (const p of this.projectiles) this.releaseProjectileSlot(p.slot);
     for (const sp of this.smokePuffs) this.releaseSmokePuff(sp.mesh);
     for (const m of this.activeMines) {
       this.scene.remove(m.mesh);
@@ -2631,6 +3178,10 @@ export class NavalGymScene {
       this.scene.remove(this.escortConvoy.built.root);
       this.escortConvoy = null;
     }
+    if (this.stormEyeZone) {
+      this.scene.remove(this.stormEyeZone.built.group);
+      this.stormEyeZone = null;
+    }
     for (const b of this.fallingBoulders) {
       this.scene.remove(b.mesh);
       (b.mesh.material as THREE.Material).dispose();
@@ -2640,6 +3191,25 @@ export class NavalGymScene {
       this.scene.remove(this.waypointBeacon.group);
       this.waypointBeacon = null;
     }
+    this.tmpDummy.position.set(0, -999, 0);
+    this.tmpDummy.scale.setScalar(0);
+    this.tmpDummy.updateMatrix();
+    if (this.instBurstMesh) {
+      for (let i = 0; i < this.maxInstBurst; i += 1) {
+        if (this.instBurstPool[i]) this.instBurstPool[i].active = false;
+        this.instBurstMesh.setMatrixAt(i, this.tmpDummy.matrix);
+      }
+      this.instBurstMesh.instanceMatrix.needsUpdate = true;
+    }
+    if (this.instSplinterMesh) {
+      for (let i = 0; i < this.maxInstSplinter; i += 1) {
+        if (this.instSplinterPool[i]) this.instSplinterPool[i].active = false;
+        this.instSplinterMesh.setMatrixAt(i, this.tmpDummy.matrix);
+      }
+      this.instSplinterMesh.instanceMatrix.needsUpdate = true;
+    }
+    this.flashLightIntensity = 0;
+    if (this.flashLight) this.flashLight.intensity = 0;
     this.courseWaypoint = null;
     this.treasureSpot = null;
     this.oilSlicks = [];
@@ -2650,7 +3220,6 @@ export class NavalGymScene {
     this.floatingMines = [];
     this.wreckageSites = [];
     this.fallingBoulders = [];
-    this.particles = [];
     this.smokePuffs = [];
     this.floatingTexts = [];
     this.flashRings = [];
@@ -2992,7 +3561,7 @@ export class NavalGymScene {
     this.spawnBurst(ix, 11, iz, 0x8ea2c8, 12);
 
     for (let i = 0; i < 4; i += 1) {
-      const mesh = buildFallingBoulderMesh();
+      const mesh = buildFallingBoulderMesh(this.act === 3);
       const spreadX = (Math.random() - 0.5) * 6.5;
       const spreadZ = (Math.random() - 0.5) * 6.5;
       const bx = ix + spreadX;
@@ -3012,24 +3581,6 @@ export class NavalGymScene {
         splashed: false,
       });
     }
-  }
-
-  private getSharedBurstMat(color: number): THREE.MeshBasicMaterial {
-    let mat = this.sharedBurstMats.get(color);
-    if (!mat) {
-      mat = new THREE.MeshBasicMaterial({ color });
-      this.sharedBurstMats.set(color, mat);
-    }
-    return mat;
-  }
-
-  private getSharedBallMat(color: number): THREE.MeshBasicMaterial {
-    let mat = this.sharedBallMats.get(color);
-    if (!mat) {
-      mat = new THREE.MeshBasicMaterial({ color });
-      this.sharedBallMats.set(color, mat);
-    }
-    return mat;
   }
 
   public triggerSurge(): void {
@@ -3269,6 +3820,7 @@ export class NavalGymScene {
     this.audio.playStormWake();
     this.lightningAlpha = Math.max(this.lightningAlpha, 0.72);
     this.screenShake = Math.max(this.screenShake, 0.78);
+    this.triggerFlashLight(this.ship.x, this.ship.heave + 3.2, this.ship.z, 0x7be0ff, 6.8);
     this.ship = {
       ...this.ship,
       speed: Math.min(26, this.ship.speed + 5.5),
@@ -3400,8 +3952,36 @@ export class NavalGymScene {
       this.spawnRing(target.x, waterY + 0.7, target.z, '#FFD257', 7.5, 0.5);
       this.setCallout(this.t().calloutBoardSuccess, 3.2);
       this.handleEnemyDefeated(target, waterY, true);
+      this.advanceBountyProgress('ramOrBoard', 1);
     }
     this.emitHud();
+  }
+
+  public fireMobilePrimary(): void {
+    if (this.mode !== 'playing') return;
+    let portLocked = false;
+    let stbdLocked = false;
+    for (const enemy of this.enemies) {
+      if (!enemy.alive) continue;
+      const align = computeBroadsideAlignment(
+        this.ship.x,
+        this.ship.z,
+        this.ship.heading,
+        enemy.x,
+        enemy.z,
+        48,
+        0.44,
+      );
+      if (align.inPortArc) portLocked = true;
+      if (align.inStbdArc) stbdLocked = true;
+    }
+    if (portLocked && !stbdLocked && this.portCooldown <= 0) {
+      this.fireBroadside('port');
+    } else if (stbdLocked && !portLocked && this.stbdCooldown <= 0) {
+      this.fireBroadside('starboard');
+    } else {
+      this.fireBroadside('both');
+    }
   }
 
   public fireBroadside(side: 'port' | 'starboard' | 'both'): void {
@@ -3460,12 +4040,15 @@ export class NavalGymScene {
       this.stbdCooldown = this.playerStats.reloadTime;
     }
 
-    if (spec.crestBoosted && !stormWakeActive) {
-      const rageMult =
-        computeContractModifiers(this.activeContracts).rageGainMult *
-        relicMods.rageGainMult *
-        mutMods.rageGainMult;
-      this.abilities = gainStormRage(this.abilities, Math.round(16 * rageMult));
+    if (spec.crestBoosted) {
+      this.advanceBountyProgress('crestHits', 1);
+      if (!stormWakeActive) {
+        const rageMult =
+          computeContractModifiers(this.activeContracts).rageGainMult *
+          relicMods.rageGainMult *
+          mutMods.rageGainMult;
+        this.abilities = gainStormRage(this.abilities, Math.round(16 * rageMult));
+      }
     }
 
     // Recoil roll, hull squash & camera shake
@@ -3497,6 +4080,7 @@ export class NavalGymScene {
     }
 
     this.broadsideFiredThisTick = true;
+    this.recentCombatTimer = 3.2;
     this.emitHud();
   }
 
@@ -3537,37 +4121,58 @@ export class NavalGymScene {
                   : spec.ammo === 'chain'
                     ? 0x7bd4ff
                     : 0xff7638;
-      const mesh = new THREE.Mesh(
-        spec.crestBoosted || spec.ammo === 'mortar' ? this.sharedBallCrestGeo : this.sharedBallGeo,
-        this.getSharedBallMat(ballColor),
-      );
-      mesh.position.set(wx, wy, wz);
-      this.scene.add(mesh);
+      const ballScale = spec.crestBoosted || spec.ammo === 'mortar' ? 1.28 : 1.0;
+      const slot = this.acquireProjectileSlot(wx, wy, wz, ballScale, ballColor);
 
       const isMortar = spec.ammo === 'mortar';
       const isBolt = spec.ammo === 'harpoonBolt';
-      this.projectiles.push({
-        mesh,
-        x: wx,
-        y: wy,
-        z: wz,
-        vx: dir.x * spec.speed,
-        vy: isMortar ? 14.5 + dir.y * spec.speed : isBolt ? 1.4 : dir.y * spec.speed + 2.2,
-        vz: dir.z * spec.speed,
-        gravity: isMortar ? 10.5 : isBolt ? 3.2 : 8.4,
-        damage: spec.damagePerHit,
-        crestBoosted: spec.crestBoosted,
-        fromEnemy: false,
-        ammo: spec.ammo,
-        life: isMortar ? 3.4 : isBolt ? 2.6 : 3.1,
-        trail: [{ x: wx, y: wy, z: wz }],
-      });
+      if (slot !== null) {
+        this.projectiles.push({
+          slot,
+          scale: ballScale,
+          colorHex: ballColor,
+          x: wx,
+          y: wy,
+          z: wz,
+          vx: dir.x * spec.speed,
+          vy: isMortar ? 14.5 + dir.y * spec.speed : isBolt ? 1.4 : dir.y * spec.speed + 2.2,
+          vz: dir.z * spec.speed,
+          gravity: isMortar ? 10.5 : isBolt ? 3.2 : 8.4,
+          damage: spec.damagePerHit,
+          crestBoosted: spec.crestBoosted,
+          fromEnemy: false,
+          ammo: spec.ammo,
+          life: isMortar ? 3.4 : isBolt ? 2.6 : 3.1,
+          trail: [{ x: wx, y: wy, z: wz }],
+        });
+      }
 
       this.spawnBurst(wx, wy, wz, 0xffd084, 3);
+      // Warm glowing muzzle-blast ember sparks flying out of the gunport
+      for (let sp = 0; sp < 2; sp += 1) {
+        this.emitFoamParticle({
+          x: wx,
+          y: wy,
+          z: wz,
+          vx: dir.x * (8 + Math.random() * 6) + (Math.random() - 0.5) * 2.4,
+          vy: 1.4 + Math.random() * 2.2,
+          vz: dir.z * (8 + Math.random() * 6) + (Math.random() - 0.5) * 2.4,
+          life: 0.24 + Math.random() * 0.14,
+          startSize: 1.35,
+          endSize: 0.3,
+          alpha: 0.95,
+          r: 1.0,
+          g: spec.crestBoosted ? 0.85 : 0.62,
+          b: 0.22,
+          gravity: 5.5,
+          onWater: false,
+        });
+      }
       // Billowing grey cannon smoke cloud drifting from the gunport
       this.spawnCannonSmokePuff(wx, wy, wz, dir.x, dir.z, spec.crestBoosted);
       if (i === 0) {
         this.spawnRing(wx, wy, wz, hexRing, spec.crestBoosted ? 3.2 : 2.1, 0.25);
+        this.triggerFlashLight(wx, wy + 0.5, wz, spec.crestBoosted ? 0xffc864 : 0xff9a44, spec.crestBoosted ? 5.6 : 3.8);
       }
     }
     if (spec.ammo === 'incendiary' || spec.ammo === 'mortar') {
@@ -3604,30 +4209,30 @@ export class NavalGymScene {
       const vzDir = dirX * Math.sin(spreadAngle) + dirZ * Math.cos(spreadAngle);
 
       const ballColor = enemy.archetype === 'kraken' ? 0x62f2ff : enemy.isBoss ? 0xff7636 : 0xff4936;
-      const mesh = new THREE.Mesh(
-        enemy.isBoss || enemy.archetype === 'seafort' ? this.sharedBallCrestGeo : this.sharedBallGeo,
-        this.getSharedBallMat(ballColor),
-      );
-      mesh.position.set(enemy.x, startY, enemy.z);
-      this.scene.add(mesh);
+      const ballScale = enemy.isBoss || enemy.archetype === 'seafort' ? 1.28 : 1.0;
+      const slot = this.acquireProjectileSlot(enemy.x, startY, enemy.z, ballScale, ballColor);
 
       const enemyDmgMult = computeContractModifiers(this.activeContracts).enemyDmgMult;
       const speed = enemy.isBoss || enemy.archetype === 'seafort' ? 34 : 31;
-      this.projectiles.push({
-        mesh,
-        x: enemy.x,
-        y: startY,
-        z: enemy.z,
-        vx: vxDir * speed + (Math.random() - 0.5) * 2.8,
-        vy: 2.6,
-        vz: vzDir * speed + (Math.random() - 0.5) * 2.8,
-        damage: Math.round((enemy.isBoss || enemy.archetype === 'seafort' ? 16 : 12) * spec.enemyDamageMultiplier * enemyDmgMult),
-        crestBoosted: false,
-        fromEnemy: true,
-        ammo: 'round',
-        life: 3.4,
-        trail: [{ x: enemy.x, y: startY, z: enemy.z }],
-      });
+      if (slot !== null) {
+        this.projectiles.push({
+          slot,
+          scale: ballScale,
+          colorHex: ballColor,
+          x: enemy.x,
+          y: startY,
+          z: enemy.z,
+          vx: vxDir * speed + (Math.random() - 0.5) * 2.8,
+          vy: 2.6,
+          vz: vzDir * speed + (Math.random() - 0.5) * 2.8,
+          damage: Math.round((enemy.isBoss || enemy.archetype === 'seafort' ? 16 : 12) * spec.enemyDamageMultiplier * enemyDmgMult),
+          crestBoosted: false,
+          fromEnemy: true,
+          ammo: 'round',
+          life: 3.4,
+          trail: [{ x: enemy.x, y: startY, z: enemy.z }],
+        });
+      }
     }
     this.spawnRing(enemy.x, startY, enemy.z, '#FF4936', enemy.isBoss ? 3.4 : 2.4, 0.25);
   }
@@ -3660,9 +4265,9 @@ export class NavalGymScene {
       damage: Math.round(20 * spec.enemyDamageMultiplier * enemyDmgMult),
     });
 
-    const mesh = new THREE.Mesh(this.sharedBallCrestGeo, this.getSharedBallMat(0xc76bff));
-    mesh.position.set(enemy.x, startY, enemy.z);
-    this.scene.add(mesh);
+    const ballColor = 0xc76bff;
+    const ballScale = 1.28;
+    const slot = this.acquireProjectileSlot(enemy.x, startY, enemy.z, ballScale, ballColor);
 
     const flight = 2.0;
     const endY = sampleWaveHeight(tx, tz, this.elapsed, this.seaParams.waveHeight);
@@ -3670,21 +4275,25 @@ export class NavalGymScene {
     const vz = (tz - enemy.z) / flight;
     const vy = (endY - startY + 0.5 * 8.4 * flight * flight) / flight;
 
-    this.projectiles.push({
-      mesh,
-      x: enemy.x,
-      y: startY,
-      z: enemy.z,
-      vx,
-      vy,
-      vz,
-      damage: 0,
-      crestBoosted: false,
-      fromEnemy: true,
-      ammo: 'round',
-      life: flight + 0.05,
-      trail: [{ x: enemy.x, y: startY, z: enemy.z }],
-    });
+    if (slot !== null) {
+      this.projectiles.push({
+        slot,
+        scale: ballScale,
+        colorHex: ballColor,
+        x: enemy.x,
+        y: startY,
+        z: enemy.z,
+        vx,
+        vy,
+        vz,
+        damage: 0,
+        crestBoosted: false,
+        fromEnemy: true,
+        ammo: 'round',
+        life: flight + 0.05,
+        trail: [{ x: enemy.x, y: startY, z: enemy.z }],
+      });
+    }
 
     this.spawnRing(enemy.x, startY, enemy.z, '#C76BFF', 3.4, 0.35);
     this.spawnFloatingText(enemy.x, startY + 4.4, enemy.z, this.t().combatMortar, '#D98CFF', 1.05);
@@ -3771,39 +4380,50 @@ export class NavalGymScene {
   }
 
   private spawnBurst(x: number, y: number, z: number, color: number, count: number): void {
-    const mat = this.getSharedBurstMat(color);
+    this.tmpColor.setHex(color);
     for (let i = 0; i < count; i += 1) {
-      const mesh = this.acquireParticleMesh(this.sharedBurstGeo, mat);
-      mesh.position.set(x, y, z);
-      this.particles.push({
-        mesh,
-        vx: (Math.random() - 0.5) * 9,
-        vy: Math.random() * 6 + 1.5,
-        vz: (Math.random() - 0.5) * 9,
-        life: 0.48 + Math.random() * 0.28,
-        maxLife: 0.72,
-      });
+      const idx = this.instBurstCursor % this.maxInstBurst;
+      this.instBurstCursor = (this.instBurstCursor + 1) % this.maxInstBurst;
+      const pt = this.instBurstPool[idx];
+      pt.active = true;
+      pt.x = x;
+      pt.y = y;
+      pt.z = z;
+      pt.vx = (Math.random() - 0.5) * 9;
+      pt.vy = Math.random() * 6 + 1.5;
+      pt.vz = (Math.random() - 0.5) * 9;
+      pt.life = 0.48 + Math.random() * 0.28;
+      pt.maxLife = 0.72;
+      pt.r = this.tmpColor.r;
+      pt.g = this.tmpColor.g;
+      pt.b = this.tmpColor.b;
+      this.instBurstMesh.setColorAt(idx, this.tmpColor);
+    }
+    if (this.instBurstMesh?.instanceColor) {
+      this.instBurstMesh.instanceColor.needsUpdate = true;
     }
   }
 
   private spawnSplinters(x: number, y: number, z: number, count: number): void {
     for (let i = 0; i < count; i += 1) {
-      const mat = this.sharedSplinterMats[i % this.sharedSplinterMats.length];
-      const mesh = this.acquireParticleMesh(this.sharedSplinterGeo, mat);
-      mesh.position.set(x, y, z);
-      mesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
-      this.particles.push({
-        mesh,
-        vx: (Math.random() - 0.5) * 13,
-        vy: 3.5 + Math.random() * 6.5,
-        vz: (Math.random() - 0.5) * 13,
-        life: 0.65 + Math.random() * 0.35,
-        maxLife: 1.0,
-        rotX: (Math.random() - 0.5) * 18,
-        rotY: (Math.random() - 0.5) * 18,
-        rotZ: (Math.random() - 0.5) * 18,
-        gravity: 16,
-      });
+      const idx = this.instSplinterCursor % this.maxInstSplinter;
+      this.instSplinterCursor = (this.instSplinterCursor + 1) % this.maxInstSplinter;
+      const pt = this.instSplinterPool[idx];
+      pt.active = true;
+      pt.x = x;
+      pt.y = y;
+      pt.z = z;
+      pt.vx = (Math.random() - 0.5) * 13;
+      pt.vy = 3.5 + Math.random() * 6.5;
+      pt.vz = (Math.random() - 0.5) * 13;
+      pt.rx = Math.random() * 3;
+      pt.ry = Math.random() * 3;
+      pt.rz = Math.random() * 3;
+      pt.rvx = (Math.random() - 0.5) * 18;
+      pt.rvy = (Math.random() - 0.5) * 18;
+      pt.rvz = (Math.random() - 0.5) * 18;
+      pt.life = 0.65 + Math.random() * 0.35;
+      pt.maxLife = 1.0;
     }
   }
 
@@ -3932,14 +4552,14 @@ export class NavalGymScene {
     if (this.mode !== 'paused' && this.activeEncounterModal === null) {
       if (this.hitstopTimer > 0) {
         this.hitstopTimer = Math.max(0, this.hitstopTimer - dt);
-        this.screenShake = Math.max(0, this.screenShake - dt * 1.4);
+        this.screenShake = this.reduceEffects ? 0 : Math.max(0, this.screenShake - dt * 1.4);
         for (const enemy of this.enemies) {
           if (!enemy.alive) continue;
           enemy.hitFlash = Math.max(0, enemy.hitFlash - dt * 3.5);
           enemy.built.setHitFlash?.(enemy.hitFlash);
         }
-        const shakeX = (Math.random() - 0.5) * this.screenShake * 1.1;
-        const shakeY = (Math.random() - 0.5) * this.screenShake * 0.9;
+        const shakeX = this.reduceEffects ? 0 : (Math.random() - 0.5) * this.screenShake * 1.1;
+        const shakeY = this.reduceEffects ? 0 : (Math.random() - 0.5) * this.screenShake * 0.9;
         const camYaw = this.ship.heading + this.camYawOffset;
         const horizDist = Math.cos(this.camPitch) * this.camDistance;
         const camY = Math.sin(this.camPitch) * this.camDistance + 3.2;
@@ -4033,7 +4653,11 @@ export class NavalGymScene {
         stormActive ? 0x7be0ff : smokeActive ? 0x5ce8d8 : 0xffb454,
       );
       this.sternLight.intensity =
-        (stormActive ? 5.8 : 4.4) + Math.sin(this.elapsed * 6.4) * 0.45;
+        (stormActive ? 2.2 : 1.9) + Math.sin(this.elapsed * 6.4) * 0.22;
+    }
+    if (this.flashLight && this.flashLightIntensity > 0) {
+      this.flashLightIntensity = Math.max(0, this.flashLightIntensity - dt * 16);
+      this.flashLight.intensity = this.flashLightIntensity;
     }
     const stormIntensityNow = this.getStormIntensity();
     this.oceanCtrl.update(
@@ -4053,7 +4677,7 @@ export class NavalGymScene {
       h.update(this.elapsed);
     }
 
-    // 2a. Atmospheric God Rays + Instanced Twilight Motes
+    // 2a. Atmospheric God Rays + Instanced Twilight Motes + 3D Wind Streaks
     const preset = GRAPHICS_PRESETS[this.graphicsQuality] ?? GRAPHICS_PRESETS.high;
     this.atmosphericVfx?.update(
       this.elapsed,
@@ -4062,6 +4686,8 @@ export class NavalGymScene {
       preset.godRays,
       preset.motesCount,
       preset.debrisVisible,
+      this.seaParams.windAngle,
+      this.seaParams.windSpeed,
     );
 
     // 3. Player ship physics
@@ -4076,6 +4702,8 @@ export class NavalGymScene {
 
     const stormWakeActive = this.abilities.stormWakeTimer > 0;
     const smokeActive = this.abilities.smokeTimer > 0;
+    const inWindGust =
+      this.mode === 'playing' && isInsideWindGust(this.ship.x, this.ship.z, this.windGust);
     const relicMods = computeRelicModifiers(this.activeRelics);
     const mutMods = computeEndlessMutatorModifiers(this.activeMutators);
 
@@ -4085,7 +4713,11 @@ export class NavalGymScene {
       this.seaParams,
       this.elapsed,
       {
-        speedMult: this.playerStats.speedMult * (stormWakeActive ? 1.45 : 1),
+        speedMult:
+          this.playerStats.speedMult *
+          (stormWakeActive ? 1.45 : 1) *
+          (inWindGust ? 1.28 : 1) *
+          (this.vortexBoostTimer > 0 ? 1.32 : 1),
         turnMult: this.playerStats.turnMult * (stormWakeActive ? 1.18 : 1),
         headwindBoost: stormWakeActive
           ? 0.72
@@ -4181,7 +4813,35 @@ export class NavalGymScene {
     this.playerBuilt.shadowDisc.scale.setScalar(shadowScale);
     (this.playerBuilt.shadowDisc.material as THREE.MeshBasicMaterial).opacity =
       0.75 * shadowScale;
-    this.playerBuilt.updateAnimation(this.elapsed, this.ship.squashY, this.ship.speed);
+    this.playerBuilt.updateAnimation(
+      this.elapsed,
+      this.ship.squashY,
+      this.ship.speed,
+      this.camera.position.distanceTo(this.playerBuilt.root.position),
+    );
+
+    // Engine-owned AnimationMixer for hero flagship rigs, sails, helm wheel & pennant
+    this.recentCombatTimer = Math.max(0, this.recentCombatTimer - dt);
+    const desiredAnim: 'idle' | 'sail' | 'combat' | 'surge' =
+      this.ship.surgeY > 0.12 || stormWakeActive
+        ? 'surge'
+        : this.recentCombatTimer > 0
+          ? 'combat'
+          : this.mode === 'playing' || this.ship.speed >= 2.2
+            ? 'sail'
+            : 'idle';
+    if (desiredAnim !== this.activePlayerAnim) {
+      const prev = this.playerAnimActions[this.activePlayerAnim];
+      const next = this.playerAnimActions[desiredAnim];
+      if (next) {
+        next.reset().setEffectiveTimeScale(1).setEffectiveWeight(1).play();
+        if (prev && prev !== next) {
+          prev.crossFadeTo(next, 0.35, true);
+        }
+        this.activePlayerAnim = desiredAnim;
+      }
+    }
+    this.playerMixer?.update(dt);
 
     // Volumetric 3D stern V-wake foam ribbon + white bow spray (THREE.Points)
     const dirX = Math.sin(this.ship.heading);
@@ -4297,6 +4957,44 @@ export class NavalGymScene {
           this.spawnSmokePuff(false);
         }
       }
+
+      // Dynamic Trade Wind Gust Corridors
+      if (this.windGust) {
+        this.windGust.life -= dt;
+        if (this.windGust.life <= 0) {
+          this.windGust = null;
+          this.windGustSpawnTimer = 8.5 + Math.random() * 5.0;
+        }
+      } else {
+        this.windGustSpawnTimer -= dt;
+        if (this.windGustSpawnTimer <= 0) {
+          this.windGust = spawnWindGust(
+            this.windGustSeq++,
+            this.ship.x,
+            this.ship.z,
+            this.seaParams.windAngle,
+            Math.random(),
+          );
+        }
+      }
+
+      if (inWindGust && !this.wasInWindGust) {
+        this.audio.playSurge();
+        this.setCallout(this.et().calloutWindGustCaught, 2.8);
+        this.windGustRiddenCount += 1;
+        if (this.windGustRiddenCount >= 3) {
+          this.onLogUnlock?.('logWindMastery');
+        }
+      }
+      this.wasInWindGust = inWindGust;
+      if (inWindGust) {
+        this.windGustBountyAccum += dt;
+        if (this.windGustBountyAccum >= 1) {
+          const secs = Math.floor(this.windGustBountyAccum);
+          this.windGustBountyAccum -= secs;
+          this.advanceBountyProgress('rideGusts', secs);
+        }
+      }
     }
 
     this.mineCooldown = Math.max(0, this.mineCooldown - dt);
@@ -4331,6 +5029,7 @@ export class NavalGymScene {
         this.spawnRing(m.x, my + 0.7, m.z, '#FF7D42', 14, 0.56);
         this.spawnFloatingText(m.x, my + 5.2, m.z, this.t().combatBoom, '#FF9E44', 1.25);
         this.setCallout(this.et().calloutMineBoom, 2.8);
+        this.advanceBountyProgress('kegOrMine', 1);
         for (const enemy of this.enemies) {
           if (!enemy.alive) continue;
           const d = Math.hypot(enemy.x - m.x, enemy.z - m.z);
@@ -4556,7 +5255,8 @@ export class NavalGymScene {
       }
     }
 
-    const reloadTick = this.abilities.smokeTimer > 0 ? dt * SMOKE_RELOAD_SPEED_MULT : dt;
+    const baseReloadTick = this.abilities.smokeTimer > 0 ? dt * SMOKE_RELOAD_SPEED_MULT : dt;
+    const reloadTick = inWindGust ? baseReloadTick * 1.33 : baseReloadTick;
     this.portCooldown = Math.max(0, this.portCooldown - reloadTick);
     this.stbdCooldown = Math.max(0, this.stbdCooldown - reloadTick);
     if (this.mode === 'playing' && this.comboStreak > 0) {
@@ -4616,12 +5316,32 @@ export class NavalGymScene {
       }
     }
 
+    // 4c. Storm Eye Zone hold bounty
+    if (this.stormEyeZone) {
+      const inStormEye =
+        this.mode === 'playing' &&
+        Math.hypot(this.ship.x - this.stormEyeZone.x, this.ship.z - this.stormEyeZone.z) <= 22;
+      this.stormEyeZone.built.update(this.elapsed, inStormEye);
+      if (inStormEye && this.waveBounty?.id === 'stormHold' && !this.waveBounty.completed) {
+        this.stormEyeZone.holdAccum += dt;
+        if (this.stormEyeZone.holdAccum >= 1) {
+          const secs = Math.floor(this.stormEyeZone.holdAccum);
+          this.stormEyeZone.holdAccum -= secs;
+          this.advanceBountyProgress('stormHold', secs);
+        }
+      }
+    }
+
+    let inWpOuter = false;
+    let inWpCore = false;
     for (const wp of this.whirlpools) {
       wp.built.update(this.elapsed);
       wp.coreDamageCd = Math.max(0, wp.coreDamageCd - dt);
       if (this.ship.surgeY < 0.7) {
         const pull = computeWhirlpoolPull(this.ship.x, this.ship.z, wp.x, wp.z, 16, 4.6);
         if (pull) {
+          inWpOuter = true;
+          if (pull.inCore) inWpCore = true;
           this.ship = {
             ...this.ship,
             x: this.ship.x + pull.fx * dt,
@@ -4667,14 +5387,34 @@ export class NavalGymScene {
       }
     }
 
+    if (this.mode === 'playing') {
+      const sling = stepWhirlpoolSlingshot(
+        this.vortexCharge,
+        this.vortexBoostTimer,
+        inWpOuter && this.ship.surgeY < 0.7,
+        inWpCore && this.ship.surgeY < 0.7,
+        dt,
+      );
+      this.vortexCharge = sling.charge;
+      this.vortexBoostTimer = sling.boostTimer;
+      if (sling.justTriggered) {
+        this.ship = { ...this.ship, speed: Math.min(25, this.ship.speed + 5.2) };
+        this.audio.playSurge();
+        this.spawnRing(this.ship.x, this.ship.heave + 0.5, this.ship.z, '#7BE0FF', 9.5, 0.5);
+        this.spawnBurst(this.ship.x, this.ship.heave + 1.2, this.ship.z, 0x7be0ff, 14);
+        this.setCallout(this.et().calloutVortexBoost, 2.8);
+        this.triggerFlashLight(this.ship.x, this.ship.heave + 2.2, this.ship.z, 0x7be0ff, 5.5);
+      }
+    }
+
     this.stepSecretQuests(dt);
 
     const stormIntensity = this.getStormIntensity();
-    this.lightningAlpha = Math.max(0, this.lightningAlpha - dt * 1.9);
+    this.lightningAlpha = this.reduceEffects ? 0 : Math.max(0, this.lightningAlpha - dt * 1.9);
     if (stormIntensity > 0.35) {
       this.nextLightningTimer -= dt;
       if (this.nextLightningTimer <= 0) {
-        this.lightningAlpha = 0.65;
+        this.lightningAlpha = this.reduceEffects ? 0 : 0.65;
         this.nextLightningTimer = 5.5 + Math.random() * 6.5;
         if (this.mode === 'playing') {
           this.audio.playThunder();
@@ -4991,9 +5731,13 @@ export class NavalGymScene {
         }
 
         if (enemy.archetype !== 'fireship') {
-          enemy.fireTimer -= dt;
           const rangeLimit = enemy.isBoss ? 115 : 95;
           const distToPlayer = Math.hypot(this.ship.x - enemy.x, this.ship.z - enemy.z);
+          const dreadMult =
+            this.playerStats.dreadAuraSlow > 0 && distToPlayer <= 36
+              ? Math.max(0.45, 1 - this.playerStats.dreadAuraSlow)
+              : 1;
+          enemy.fireTimer -= dt * dreadMult;
           if (enemy.fireTimer > 0 && enemy.fireTimer <= 0.55 && distToPlayer <= rangeLimit) {
             enemy.telegraphTimer = Math.min(1, (0.55 - enemy.fireTimer) / 0.55);
           } else {
@@ -5296,7 +6040,8 @@ export class NavalGymScene {
       enemy.built.updateAnimation(this.elapsed + enemy.id, enemy.squashY, enemy.currentSpeed);
     }
 
-    // 6. Projectiles + white water trails + collisions (enemies, barrels, rockfalls, mines, player)
+    // 6. Projectiles (InstancedMesh object pool) + white water trails + collisions (enemies, barrels, rockfalls, mines, player)
+    let projMatrixDirty = false;
     for (let i = this.projectiles.length - 1; i >= 0; i -= 1) {
       const p = this.projectiles[i];
       p.life -= dt;
@@ -5304,14 +6049,19 @@ export class NavalGymScene {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
-      p.mesh.position.set(p.x, p.y, p.z);
       p.trail.push({ x: p.x, y: p.y, z: p.z });
       if (p.trail.length > 9) p.trail.shift();
 
       let remove = false;
       const waterY = sampleWaveHeight(p.x, p.z, this.elapsed, this.seaParams.waveHeight, this.rogueWave);
-      // Glowing amber embers behind wave-crest-boosted or incendiary cannonballs
-      if (!p.fromEnemy && (p.crestBoosted || p.ammo === 'incendiary') && Math.random() < 0.75) {
+      // Glowing amber/violet embers behind wave-crest-boosted, incendiary, mortar or cursed cannonballs
+      if (
+        !p.fromEnemy &&
+        (p.crestBoosted || p.ammo === 'incendiary' || p.ammo === 'mortar' || p.ammo === 'cursed') &&
+        Math.random() < 0.72
+      ) {
+        const isCursed = p.ammo === 'cursed';
+        const isFire = p.ammo === 'incendiary';
         this.emitFoamParticle({
           x: p.x + (Math.random() - 0.5) * 0.18,
           y: p.y + (Math.random() - 0.5) * 0.18,
@@ -5323,9 +6073,9 @@ export class NavalGymScene {
           startSize: 1.05,
           endSize: 0.35,
           alpha: 0.9,
-          r: 1.0,
-          g: p.ammo === 'incendiary' ? 0.45 : 0.78,
-          b: p.ammo === 'incendiary' ? 0.15 : 0.32,
+          r: isCursed ? 0.78 : 1.0,
+          g: isCursed ? 0.46 : isFire ? 0.45 : 0.78,
+          b: isCursed ? 1.0 : isFire ? 0.15 : 0.32,
           onWater: false,
         });
       }
@@ -5423,8 +6173,16 @@ export class NavalGymScene {
         remove = true;
       }
 
-      // Storm Cliff Rockfalls (shots hitting headland cliffs during Squall or Storm Wake)
-      if (!remove && !p.fromEnemy && (this.weather === 'squall' || this.abilities.stormWakeTimer > 0)) {
+      // Storm Cliff Rockfalls / Glacial Calving (shots hitting headland cliffs during Squall, Storm Wake, Act 3 glacial seas, or heavy/crest shots)
+      if (
+        !remove &&
+        !p.fromEnemy &&
+        (this.weather === 'squall' ||
+          this.abilities.stormWakeTimer > 0 ||
+          p.ammo === 'mortar' ||
+          p.crestBoosted ||
+          this.act === 3)
+      ) {
         for (const obs of this.headlandObstacles) {
           if (Math.hypot(p.x - obs.x, p.z - obs.z) < obs.radius + 0.9 && p.y < 14) {
             this.triggerCliffRockfall(p.x, p.z, obs.x, obs.z);
@@ -5443,6 +6201,7 @@ export class NavalGymScene {
             this.audio.playExplosion();
             this.spawnBurst(fm.x, waterY + 1.4, fm.z, 0xff6228, 16);
             this.spawnRing(fm.x, waterY + 0.5, fm.z, '#FF7D42', 11, 0.45);
+            this.triggerFlashLight(fm.x, waterY + 2.2, fm.z, 0xff6a28, 6.2);
             this.score += 65;
             remove = true;
             break;
@@ -5463,7 +6222,10 @@ export class NavalGymScene {
             }
             const armored =
               (enemy.archetype === 'wraith' || enemy.archetype === 'kraken') && !enemy.shieldBroken;
-            const pierceRatio = Math.min(1, 0.25 + this.playerStats.armorPierceBonus);
+            const pierceRatio = Math.min(
+              1,
+              0.25 + this.playerStats.armorPierceBonus + this.merchantBuffs.armorPierceBonus,
+            );
             const rendMult = enemy.armorRendTimer > 0 ? 1.22 : 1.0;
             const baseActual =
               armored && !eff.piercesShield ? Math.max(2, Math.round(p.damage * pierceRatio)) : p.damage;
@@ -5737,30 +6499,28 @@ export class NavalGymScene {
       }
 
       if (remove || p.life <= 0) {
-        this.scene.remove(p.mesh);
+        this.releaseProjectileSlot(p.slot);
+        projMatrixDirty = true;
         this.projectiles.splice(i, 1);
+      } else {
+        this.tmpDummy.position.set(p.x, p.y, p.z);
+        this.tmpDummy.rotation.set(0, 0, 0);
+        this.tmpDummy.scale.setScalar(p.scale);
+        this.tmpDummy.updateMatrix();
+        this.instProjMesh.setMatrixAt(p.slot, this.tmpDummy.matrix);
+        projMatrixDirty = true;
       }
+    }
+    if (projMatrixDirty) {
+      this.instProjMesh.instanceMatrix.needsUpdate = true;
+    }
+    if (this.projColorDirty && this.instProjMesh.instanceColor) {
+      this.instProjMesh.instanceColor.needsUpdate = true;
+      this.projColorDirty = false;
     }
 
-    // 7. 3D Particles, GPU Foam Points & 2D VFX lifetimes
-    for (let i = this.particles.length - 1; i >= 0; i -= 1) {
-      const pt = this.particles[i];
-      pt.life -= dt;
-      pt.vy -= (pt.gravity ?? 14) * dt;
-      pt.mesh.position.x += pt.vx * dt;
-      pt.mesh.position.y += pt.vy * dt;
-      pt.mesh.position.z += pt.vz * dt;
-      if (pt.rotX !== undefined) {
-        pt.mesh.rotation.x += pt.rotX * dt;
-        pt.mesh.rotation.y += (pt.rotY ?? 0) * dt;
-        pt.mesh.rotation.z += (pt.rotZ ?? 0) * dt;
-      }
-      pt.mesh.scale.setScalar(Math.max(0.05, pt.life / pt.maxLife));
-      if (pt.life <= 0) {
-        this.releaseParticleMesh(pt.mesh);
-        this.particles.splice(i, 1);
-      }
-    }
+    // 7. Instanced 3D Burst/Splinter Particles, GPU Foam Points & 2D VFX lifetimes
+    this.stepInstancedParticles(dt);
 
     this.stepFoamParticles(dt);
 
@@ -5813,11 +6573,12 @@ export class NavalGymScene {
       this.camera.updateProjectionMatrix();
     }
 
+    if (this.reduceEffects) this.screenShake = 0;
     const camYaw = this.ship.heading + this.camYawOffset;
     const horizDist = Math.cos(this.camPitch) * this.camDistance;
     const camY = Math.sin(this.camPitch) * this.camDistance + 3.2;
-    const shakeX = (Math.random() - 0.5) * this.screenShake * 1.1;
-    const shakeY = (Math.random() - 0.5) * this.screenShake * 0.9;
+    const shakeX = this.reduceEffects ? 0 : (Math.random() - 0.5) * this.screenShake * 1.1;
+    const shakeY = this.reduceEffects ? 0 : (Math.random() - 0.5) * this.screenShake * 0.9;
 
     this.camera.position.set(
       this.ship.x - Math.sin(camYaw) * horizDist + shakeX,
@@ -5846,13 +6607,75 @@ export class NavalGymScene {
     }
   }
 
+  private stepInstancedParticles(dt: number): void {
+    let burstDirty = false;
+    for (let i = 0; i < this.maxInstBurst; i += 1) {
+      const pt = this.instBurstPool[i];
+      if (!pt.active) continue;
+      burstDirty = true;
+      pt.life -= dt;
+      if (pt.life <= 0) {
+        pt.active = false;
+        this.tmpDummy.position.set(0, -999, 0);
+        this.tmpDummy.scale.setScalar(0);
+        this.tmpDummy.updateMatrix();
+        this.instBurstMesh.setMatrixAt(i, this.tmpDummy.matrix);
+        continue;
+      }
+      pt.vy -= 14 * dt;
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.z += pt.vz * dt;
+      this.tmpDummy.position.set(pt.x, pt.y, pt.z);
+      this.tmpDummy.rotation.set(0, 0, 0);
+      this.tmpDummy.scale.setScalar(Math.max(0.05, pt.life / pt.maxLife));
+      this.tmpDummy.updateMatrix();
+      this.instBurstMesh.setMatrixAt(i, this.tmpDummy.matrix);
+    }
+    if (burstDirty) {
+      this.instBurstMesh.instanceMatrix.needsUpdate = true;
+    }
+
+    let splinterDirty = false;
+    for (let i = 0; i < this.maxInstSplinter; i += 1) {
+      const pt = this.instSplinterPool[i];
+      if (!pt.active) continue;
+      splinterDirty = true;
+      pt.life -= dt;
+      if (pt.life <= 0) {
+        pt.active = false;
+        this.tmpDummy.position.set(0, -999, 0);
+        this.tmpDummy.scale.setScalar(0);
+        this.tmpDummy.updateMatrix();
+        this.instSplinterMesh.setMatrixAt(i, this.tmpDummy.matrix);
+        continue;
+      }
+      pt.vy -= 16 * dt;
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.z += pt.vz * dt;
+      pt.rx += pt.rvx * dt;
+      pt.ry += pt.rvy * dt;
+      pt.rz += pt.rvz * dt;
+      this.tmpDummy.position.set(pt.x, pt.y, pt.z);
+      this.tmpDummy.rotation.set(pt.rx, pt.ry, pt.rz);
+      this.tmpDummy.scale.setScalar(Math.max(0.05, pt.life / pt.maxLife));
+      this.tmpDummy.updateMatrix();
+      this.instSplinterMesh.setMatrixAt(i, this.tmpDummy.matrix);
+    }
+    if (splinterDirty) {
+      this.instSplinterMesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
   private stepFoamParticles(dt: number): void {
     const pos = this.foamPosAttr.array as Float32Array;
     const col = this.foamColAttr.array as Float32Array;
     const size = this.foamSizeAttr.array as Float32Array;
     const alpha = this.foamAlphaAttr.array as Float32Array;
 
-    for (let i = 0; i < this.maxFoamParticles; i += 1) {
+    const limit = Math.max(1, Math.min(this.maxFoamParticles, this.activeFoamLimit));
+    for (let i = 0; i < limit; i += 1) {
       const p = this.foamPool[i];
       const i3 = i * 3;
       if (!p.active) {
@@ -6439,6 +7262,7 @@ export class NavalGymScene {
     this.spawnRing(prop.x, waterY + 0.8, prop.z, '#FF6B3D', 13, 0.55);
     this.spawnFloatingText(prop.x, waterY + 5.4, prop.z, this.t().combatBoom, '#FF8A42', 1.3);
     this.setCallout(this.t().calloutBarrelBoom, 2.8);
+    this.advanceBountyProgress('kegOrMine', 1);
 
     for (const enemy of this.enemies) {
       if (!enemy.alive) continue;
@@ -6523,6 +7347,14 @@ export class NavalGymScene {
     this.emitWorldCoinFly(enemy.x, waterY + 2.4, enemy.z, viaBoarding ? 7 : enemy.isBoss ? 8 : 5);
     this.spawnBurst(enemy.x, waterY + 2, enemy.z, 0xff5a2c, enemy.isBoss ? 28 : 20);
     this.spawnRing(enemy.x, waterY + 0.6, enemy.z, '#FFB84D', enemy.isBoss ? 13 : 9.5, 0.65);
+    this.triggerFlashLight(enemy.x, waterY + 2.8, enemy.z, 0xff7a28, enemy.isBoss ? 7.8 : 5.8);
+
+    if (enemy.isBountyCaptain || enemy.isBoss) {
+      this.advanceBountyProgress('huntCaptain', 1);
+    }
+    if (enemy.isBountyBeacon) {
+      this.advanceBountyProgress('destroyBeacon', 1);
+    }
 
     if (enemy.archetype === 'fireship' && !viaBoarding) {
       this.detonateFireship(enemy);
@@ -6543,11 +7375,11 @@ export class NavalGymScene {
       }
     }
 
-    // Drop glowing supply / powder / gold crate + occasional Message-in-a-Bottle
+    // Drop glowing supply / powder / gold crate + Message-in-a-Bottle treasure clue
     const lootTable: Array<'repair' | 'powder' | 'gold'> = ['repair', 'powder', 'gold'];
     const lootKind = lootTable[this.sunkCount % lootTable.length];
     this.spawnProp(lootKind, enemy.x, enemy.z);
-    if (!this.treasureSpot && this.sunkCount % 5 === 2) {
+    if (!this.treasureSpot && (enemy.isBoss || enemy.isBountyCaptain || this.sunkCount % 4 === 1)) {
       this.spawnProp('bottle', enemy.x + 4, enemy.z - 3);
     }
 
@@ -6686,12 +7518,18 @@ export class NavalGymScene {
           }
 
           const stormRamMult = this.abilities.stormWakeTimer > 0 ? 2.2 : 1;
+          const vortexRamMult = this.vortexBoostTimer > 0 ? 1.4 : 1;
           const rogueLift = sampleRogueWaveOffset(this.ship.x, this.ship.z, this.rogueWave);
           const plungingMult = computePlungingRamBonus(this.ship.surgeY, rogueLift);
           const ramDmgToEnemy = Math.round(
-            col.damageToB * this.playerStats.ramBonusMult * stormRamMult * plungingMult,
+            col.damageToB * this.playerStats.ramBonusMult * stormRamMult * vortexRamMult * plungingMult,
           );
-          const colReduction = computeRelicModifiers(this.activeRelics).collisionReduction;
+          const colReduction = Math.min(
+            0.75,
+            computeRelicModifiers(this.activeRelics).collisionReduction +
+              this.merchantBuffs.collisionReduction +
+              this.playerStats.obstacleDamageReduction,
+          );
           const ramSelfDmg = Math.round(
             (this.abilities.stormWakeTimer > 0 ? col.damageToA * 0.25 : col.damageToA) *
               (1 - colReduction),
@@ -6699,6 +7537,9 @@ export class NavalGymScene {
           enemy.hp -= ramDmgToEnemy;
           enemy.hitFlash = 1;
           this.score += col.aRamming ? 30 : 15;
+          if (col.aRamming || stormRamMult > 1 || plungingMult > 1) {
+            this.advanceBountyProgress('ramOrBoard', 1);
+          }
           this.hullHp = Math.max(0, this.hullHp - ramSelfDmg);
 
           this.spawnFloatingText(
@@ -6806,7 +7647,12 @@ export class NavalGymScene {
           this.spawnRing(playerHit.contactX, waterY + 0.5, playerHit.contactZ, '#FF7D4D', 4.5, 0.38);
 
           if (this.mode === 'playing') {
-            const colReduction = computeRelicModifiers(this.activeRelics).collisionReduction;
+            const colReduction = Math.min(
+              0.75,
+              computeRelicModifiers(this.activeRelics).collisionReduction +
+                this.merchantBuffs.collisionReduction +
+                this.playerStats.obstacleDamageReduction,
+            );
             const reefDmg = Math.round(playerHit.damage * (1 - colReduction));
             this.hullHp = Math.max(0, this.hullHp - reefDmg);
             this.spawnFloatingText(
@@ -7026,6 +7872,46 @@ export class NavalGymScene {
       }
     }
 
+    // 2a-2. Shimmering Trade Wind Gust Corridor on the sea
+    if (this.windGust && this.mode === 'playing') {
+      const wg = this.windGust;
+      const wy = sampleWaveHeight(wg.x, wg.z, this.elapsed, this.seaParams.waveHeight);
+      const center = this.projectToScreen(wg.x, wy + 0.25, wg.z);
+      const edge = this.projectToScreen(wg.x + wg.radius, wy + 0.25, wg.z);
+      if (center.visible) {
+        const rx = Math.max(24, Math.min(180, Math.hypot(edge.x - center.x, edge.y - center.y)));
+        const ry = rx * 0.56;
+        const fade = Math.min(1, wg.life / 2.2) * Math.min(1, (wg.maxLife - wg.life) * 1.4 + 0.25);
+        ctx.save();
+        ctx.strokeStyle = `rgba(123, 224, 255, ${(0.58 * fade).toFixed(3)})`;
+        ctx.fillStyle = `rgba(84, 210, 255, ${(0.1 * fade).toFixed(3)})`;
+        ctx.lineWidth = 2.0;
+        ctx.setLineDash([8, 6]);
+        ctx.beginPath();
+        ctx.ellipse(center.x, center.y, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.setLineDash([]);
+        for (let s = -1; s <= 1; s += 1) {
+          const shift = ((this.elapsed * 0.9 + (s + 1) * 0.33) % 1) - 0.5;
+          const sx = wg.x + wg.dirX * shift * wg.radius * 0.95 - wg.dirZ * s * 4.5;
+          const sz = wg.z + wg.dirZ * shift * wg.radius * 0.95 + wg.dirX * s * 4.5;
+          const sy = sampleWaveHeight(sx, sz, this.elapsed, this.seaParams.waveHeight) + 0.45;
+          const p0 = this.projectToScreen(sx - wg.dirX * 3.4, sy, sz - wg.dirZ * 3.4);
+          const p1 = this.projectToScreen(sx + wg.dirX * 3.4, sy, sz + wg.dirZ * 3.4);
+          if (p0.visible && p1.visible) {
+            ctx.strokeStyle = s === 0 ? `rgba(255, 224, 130, ${(0.72 * fade).toFixed(3)})` : `rgba(156, 234, 255, ${(0.65 * fade).toFixed(3)})`;
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.moveTo(p0.x, p0.y);
+            ctx.lineTo(p1.x, p1.y);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+    }
+
     // 2a. Tactical Broadside Firing Arcs projected on the water surface during combat
     if (this.mode === 'playing') {
       this.renderBroadsideAimArcs(ctx);
@@ -7034,18 +7920,20 @@ export class NavalGymScene {
     // 3. Additive Bloom / Glow Halos & Ribbon Trails ('lighter')
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const glowScale = Math.max(0.65, Math.min(1.35, this.bloomStrength / 0.26));
+    const glowScale = Math.max(0.55, Math.min(1.25, this.bloomStrength / 0.18));
+    const maxHaloDistSq = 150 * 150;
+    const camPos = this.camera.position;
 
-    // Player stern lantern glow (zero-alloc via tmpVec)
+    // Player stern lantern glow (compressed radius to prevent water glare washout)
     this.playerBuilt.lanternWorldTarget.getWorldPosition(this.tmpVec);
     const plScreen = this.projectToScreen(this.tmpVec.x, this.tmpVec.y, this.tmpVec.z);
     if (plScreen.visible) {
       this.drawGlowHalo(
         plScreen.x,
         plScreen.y,
-        26 * glowScale,
-        'rgba(255, 220, 136, 0.42)',
-        'rgba(255, 160, 56, 0.14)',
+        18 * glowScale,
+        'rgba(255, 212, 128, 0.28)',
+        'rgba(255, 160, 56, 0.08)',
       );
     }
 
@@ -7069,79 +7957,90 @@ export class NavalGymScene {
         const spot = this.shoalSpots.find((s) => s.headlandIdx === i);
         const lit = spot ? this.litShoalIndices.has(spot.index) : false;
         h.brazierWorldTarget.getWorldPosition(this.tmpVec);
-        const bs = this.projectToScreen(this.tmpVec.x, this.tmpVec.y, this.tmpVec.z);
-        if (bs.visible) {
-          this.drawGlowHalo(
-            bs.x,
-            bs.y,
-            (lit ? 42 : 18) * glowScale,
-            lit ? 'rgba(255, 224, 130, 0.78)' : 'rgba(138, 108, 210, 0.34)',
-            lit ? 'rgba(255, 146, 48, 0.24)' : 'rgba(84, 58, 150, 0.1)',
-          );
+        if (this.tmpVec.distanceToSquared(camPos) <= maxHaloDistSq) {
+          const bs = this.projectToScreen(this.tmpVec.x, this.tmpVec.y, this.tmpVec.z);
+          if (bs.visible) {
+            this.drawGlowHalo(
+              bs.x,
+              bs.y,
+              (lit ? 42 : 18) * glowScale,
+              lit ? 'rgba(255, 224, 130, 0.78)' : 'rgba(138, 108, 210, 0.34)',
+              lit ? 'rgba(255, 146, 48, 0.24)' : 'rgba(84, 58, 150, 0.1)',
+            );
+          }
         }
       }
     }
 
     if (this.lighthouseRelic && !this.lighthouseRelic.collected) {
       this.lighthouseRelic.built.beaconWorldTarget.getWorldPosition(this.tmpVec);
-      const rs = this.projectToScreen(this.tmpVec.x, this.tmpVec.y, this.tmpVec.z);
-      if (rs.visible) {
-        this.drawGlowHalo(
-          rs.x,
-          rs.y,
-          36 * glowScale,
-          'rgba(255, 232, 150, 0.8)',
-          'rgba(255, 174, 62, 0.28)',
-        );
+      if (this.tmpVec.distanceToSquared(camPos) <= maxHaloDistSq) {
+        const rs = this.projectToScreen(this.tmpVec.x, this.tmpVec.y, this.tmpVec.z);
+        if (rs.visible) {
+          this.drawGlowHalo(
+            rs.x,
+            rs.y,
+            36 * glowScale,
+            'rgba(255, 232, 150, 0.8)',
+            'rgba(255, 174, 62, 0.28)',
+          );
+        }
       }
     }
 
     if (this.beamBellProp && !this.beamBellProp.completed) {
       this.beamBellProp.built.beaconWorldTarget.getWorldPosition(this.tmpVec);
-      const bbs = this.projectToScreen(this.tmpVec.x, this.tmpVec.y, this.tmpVec.z);
-      if (bbs.visible) {
-        this.drawGlowHalo(
-          bbs.x,
-          bbs.y,
-          34 * glowScale,
-          'rgba(108, 232, 214, 0.78)',
-          'rgba(60, 178, 170, 0.25)',
-        );
+      if (this.tmpVec.distanceToSquared(camPos) <= maxHaloDistSq) {
+        const bbs = this.projectToScreen(this.tmpVec.x, this.tmpVec.y, this.tmpVec.z);
+        if (bbs.visible) {
+          this.drawGlowHalo(
+            bbs.x,
+            bbs.y,
+            34 * glowScale,
+            'rgba(108, 232, 214, 0.78)',
+            'rgba(60, 178, 170, 0.25)',
+          );
+        }
       }
     }
 
     if (this.fogHulkProp && !this.fogHulkProp.completed) {
       this.fogHulkProp.built.beaconWorldTarget.getWorldPosition(this.tmpVec);
-      const fhs = this.projectToScreen(this.tmpVec.x, this.tmpVec.y, this.tmpVec.z);
-      if (fhs.visible) {
-        this.drawGlowHalo(
-          fhs.x,
-          fhs.y,
-          38 * glowScale,
-          'rgba(84, 242, 168, 0.72)',
-          'rgba(32, 165, 108, 0.24)',
-        );
+      if (this.tmpVec.distanceToSquared(camPos) <= maxHaloDistSq) {
+        const fhs = this.projectToScreen(this.tmpVec.x, this.tmpVec.y, this.tmpVec.z);
+        if (fhs.visible) {
+          this.drawGlowHalo(
+            fhs.x,
+            fhs.y,
+            38 * glowScale,
+            'rgba(84, 242, 168, 0.72)',
+            'rgba(32, 165, 108, 0.24)',
+          );
+        }
       }
     }
 
     if (this.stormBuoyProp && !this.stormBuoyProp.completed) {
       this.stormBuoyProp.built.beaconWorldTarget.getWorldPosition(this.tmpVec);
-      const sbs = this.projectToScreen(this.tmpVec.x, this.tmpVec.y, this.tmpVec.z);
-      if (sbs.visible) {
-        this.drawGlowHalo(
-          sbs.x,
-          sbs.y,
-          38 * glowScale,
-          'rgba(140, 226, 255, 0.82)',
-          'rgba(78, 168, 255, 0.26)',
-        );
+      if (this.tmpVec.distanceToSquared(camPos) <= maxHaloDistSq) {
+        const sbs = this.projectToScreen(this.tmpVec.x, this.tmpVec.y, this.tmpVec.z);
+        if (sbs.visible) {
+          this.drawGlowHalo(
+            sbs.x,
+            sbs.y,
+            38 * glowScale,
+            'rgba(140, 226, 255, 0.82)',
+            'rgba(78, 168, 255, 0.26)',
+          );
+        }
       }
     }
 
-    // Enemy stern lanterns (archetype tinted) + floating prop beacons
+    // Enemy stern lanterns (archetype tinted) + floating prop beacons (distance-culled >150m)
     for (const enemy of this.enemies) {
       if (!enemy.alive) continue;
       enemy.built.lanternWorldTarget.getWorldPosition(this.tmpVec);
+      if (this.tmpVec.distanceToSquared(camPos) > maxHaloDistSq) continue;
       const es = this.projectToScreen(this.tmpVec.x, this.tmpVec.y, this.tmpVec.z);
       if (es.visible) {
         const inner =
@@ -7165,6 +8064,7 @@ export class NavalGymScene {
     for (const prop of this.floatingProps) {
       if (!prop.alive) continue;
       prop.built.beaconWorldTarget.getWorldPosition(this.tmpVec);
+      if (this.tmpVec.distanceToSquared(camPos) > maxHaloDistSq) continue;
       const ps = this.projectToScreen(this.tmpVec.x, this.tmpVec.y, this.tmpVec.z);
       if (ps.visible) {
         this.drawGlowHalo(
@@ -7180,6 +8080,7 @@ export class NavalGymScene {
     for (const ws of this.wreckageSites) {
       if (!ws.active) continue;
       ws.built.beaconWorldTarget.getWorldPosition(this.tmpVec);
+      if (this.tmpVec.distanceToSquared(camPos) > maxHaloDistSq) continue;
       const wps = this.projectToScreen(this.tmpVec.x, this.tmpVec.y, this.tmpVec.z);
       if (wps.visible) {
         this.drawGlowHalo(
@@ -7194,15 +8095,17 @@ export class NavalGymScene {
 
     if (this.merchantSite && this.merchantSite.active) {
       this.merchantSite.built.beaconWorldTarget.getWorldPosition(this.tmpVec);
-      const ms = this.projectToScreen(this.tmpVec.x, this.tmpVec.y, this.tmpVec.z);
-      if (ms.visible) {
-        this.drawGlowHalo(
-          ms.x,
-          ms.y,
-          40 * glowScale,
-          'rgba(84, 242, 168, 0.78)',
-          'rgba(255, 214, 112, 0.26)',
-        );
+      if (this.tmpVec.distanceToSquared(camPos) <= maxHaloDistSq) {
+        const ms = this.projectToScreen(this.tmpVec.x, this.tmpVec.y, this.tmpVec.z);
+        if (ms.visible) {
+          this.drawGlowHalo(
+            ms.x,
+            ms.y,
+            40 * glowScale,
+            'rgba(84, 242, 168, 0.78)',
+            'rgba(255, 214, 112, 0.26)',
+          );
+        }
       }
     }
 
@@ -7379,7 +8282,7 @@ export class NavalGymScene {
     }
     ctx.restore();
 
-    // 3a. Mortar Strike Target Water Zones (projected ellipses with countdown fill)
+    // 3a. Mortar Strike Target Water Zones (crisp dashed outer brass ring + crosshair ticks + pulsing inner blast zone)
     for (const mz of this.mortarZones) {
       const wy = sampleWaveHeight(mz.x, mz.z, this.elapsed, this.seaParams.waveHeight);
       const center = this.projectToScreen(mz.x, wy + 0.25, mz.z);
@@ -7390,13 +8293,29 @@ export class NavalGymScene {
       const prog = 1 - Math.max(0, mz.timer / mz.maxTimer);
 
       ctx.save();
-      ctx.strokeStyle = 'rgba(224, 120, 255, 0.92)';
-      ctx.lineWidth = 2.4;
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = 'rgba(255, 212, 128, 0.85)';
+      ctx.lineWidth = 2.0;
       ctx.beginPath();
       ctx.ellipse(center.x, center.y, rx, ry, 0, 0, Math.PI * 2);
       ctx.stroke();
+      ctx.setLineDash([]);
 
-      ctx.fillStyle = 'rgba(199, 107, 255, 0.24)';
+      // Crosshair compass ticks at impact perimeter
+      ctx.strokeStyle = 'rgba(224, 120, 255, 0.9)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(center.x - rx - 4, center.y);
+      ctx.lineTo(center.x - rx + 5, center.y);
+      ctx.moveTo(center.x + rx - 5, center.y);
+      ctx.lineTo(center.x + rx + 4, center.y);
+      ctx.moveTo(center.x, center.y - ry - 3);
+      ctx.lineTo(center.x, center.y - ry + 4);
+      ctx.moveTo(center.x, center.y + ry - 4);
+      ctx.lineTo(center.x, center.y + ry + 3);
+      ctx.stroke();
+
+      ctx.fillStyle = `rgba(199, 107, 255, ${(0.18 + prog * 0.24).toFixed(3)})`;
       ctx.beginPath();
       ctx.ellipse(center.x, center.y, rx * prog, ry * prog, 0, 0, Math.PI * 2);
       ctx.fill();
@@ -7605,8 +8524,9 @@ export class NavalGymScene {
       const sideZ = side * Math.sin(this.ship.heading);
       void baseAngle;
 
-      const ptsOuter: Array<{ x: number; y: number }> = [];
-      const ptsInner: Array<{ x: number; y: number }> = [];
+      const ptsOuter = this.aimPtsOuter;
+      const ptsInner = this.aimPtsInner;
+      let validCount = 0;
       let allVisible = true;
 
       for (let i = 0; i <= steps; i += 1) {
@@ -7630,19 +8550,22 @@ export class NavalGymScene {
           allVisible = false;
           break;
         }
-        ptsOuter.push({ x: po.x, y: po.y });
-        ptsInner.push({ x: pi.x, y: pi.y });
+        ptsOuter[validCount].x = po.x;
+        ptsOuter[validCount].y = po.y;
+        ptsInner[validCount].x = pi.x;
+        ptsInner[validCount].y = pi.y;
+        validCount += 1;
       }
 
-      if (!allVisible || ptsOuter.length < 2) continue;
+      if (!allVisible || validCount < 2) continue;
 
       ctx.save();
       ctx.beginPath();
       ctx.moveTo(ptsInner[0].x, ptsInner[0].y);
-      for (let i = 0; i < ptsOuter.length; i += 1) {
+      for (let i = 0; i < validCount; i += 1) {
         ctx.lineTo(ptsOuter[i].x, ptsOuter[i].y);
       }
-      for (let i = ptsInner.length - 1; i >= 0; i -= 1) {
+      for (let i = validCount - 1; i >= 0; i -= 1) {
         ctx.lineTo(ptsInner[i].x, ptsInner[i].y);
       }
       ctx.closePath();
@@ -7679,10 +8602,10 @@ export class NavalGymScene {
       ctx.beginPath();
       ctx.moveTo(ptsInner[0].x, ptsInner[0].y);
       ctx.lineTo(ptsOuter[0].x, ptsOuter[0].y);
-      for (let i = 1; i < ptsOuter.length; i += 1) {
+      for (let i = 1; i < validCount; i += 1) {
         ctx.lineTo(ptsOuter[i].x, ptsOuter[i].y);
       }
-      ctx.lineTo(ptsInner[ptsInner.length - 1].x, ptsInner[ptsInner.length - 1].y);
+      ctx.lineTo(ptsInner[validCount - 1].x, ptsInner[validCount - 1].y);
       ctx.stroke();
       ctx.restore();
     }
@@ -7692,47 +8615,77 @@ export class NavalGymScene {
     const { cx, cy, radius, scale } = this.getRadarGeometry(w, h);
 
     ctx.save();
-    // Obsidian chart disc + concentric range rings (cached per radar geometry)
-    if (
-      !this.cachedRadarBgGrad ||
-      this.cachedRadarCx !== cx ||
-      this.cachedRadarCy !== cy ||
-      this.cachedRadarR !== radius
-    ) {
-      const bgGrad = ctx.createRadialGradient(cx, cy - radius * 0.25, 2, cx, cy, radius);
-      bgGrad.addColorStop(0, 'rgba(18, 28, 62, 0.86)');
-      bgGrad.addColorStop(1, 'rgba(5, 8, 20, 0.92)');
-      this.cachedRadarBgGrad = bgGrad;
-      this.cachedRadarCx = cx;
-      this.cachedRadarCy = cy;
-      this.cachedRadarR = radius;
+    // Static obsidian chart disc + range rings + crosshairs cached in an offscreen canvas
+    const dialSize = Math.ceil((radius + 4) * 2);
+    if (!this.radarStaticCanvas || this.radarStaticRadius !== radius) {
+      const off = document.createElement('canvas');
+      off.width = dialSize;
+      off.height = dialSize;
+      const octx = off.getContext('2d');
+      if (octx) {
+        const oc = dialSize * 0.5;
+        const bgGrad = octx.createRadialGradient(oc, oc - radius * 0.25, 2, oc, oc, radius);
+        bgGrad.addColorStop(0, 'rgba(18, 28, 62, 0.86)');
+        bgGrad.addColorStop(1, 'rgba(5, 8, 20, 0.92)');
+        octx.fillStyle = bgGrad;
+        octx.beginPath();
+        octx.arc(oc, oc, radius, 0, Math.PI * 2);
+        octx.fill();
+
+        octx.strokeStyle = 'rgba(244, 201, 122, 0.55)';
+        octx.lineWidth = 1.6;
+        octx.stroke();
+
+        octx.strokeStyle = 'rgba(244, 201, 122, 0.16)';
+        octx.lineWidth = 1;
+        octx.beginPath();
+        octx.arc(oc, oc, radius * 0.55, 0, Math.PI * 2);
+        octx.stroke();
+
+        octx.beginPath();
+        octx.moveTo(oc - radius + 4, oc);
+        octx.lineTo(oc + radius - 4, oc);
+        octx.moveTo(oc, oc - radius + 4);
+        octx.lineTo(oc, oc + radius - 4);
+        octx.stroke();
+      }
+      this.radarStaticCanvas = off;
+      this.radarStaticRadius = radius;
     }
-    ctx.fillStyle = this.cachedRadarBgGrad;
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = 'rgba(244, 201, 122, 0.55)';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-
-    ctx.strokeStyle = 'rgba(244, 201, 122, 0.16)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(cx, cy, radius * 0.55, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(cx - radius + 4, cy);
-    ctx.lineTo(cx + radius - 4, cy);
-    ctx.moveTo(cx, cy - radius + 4);
-    ctx.lineTo(cx, cy + radius - 4);
-    ctx.stroke();
+    ctx.drawImage(this.radarStaticCanvas, cx - dialSize * 0.5, cy - dialSize * 0.5);
 
     // Clip objects cleanly inside chart circle
     ctx.beginPath();
     ctx.arc(cx, cy, radius - 2, 0, Math.PI * 2);
     ctx.clip();
+
+    // Trade Wind Gust corridor ring & Storm Eye zone on radar
+    if (this.windGust && this.mode === 'playing') {
+      const gx = cx + this.windGust.x * scale;
+      const gy = cy + this.windGust.z * scale;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(123, 224, 255, 0.72)';
+      ctx.fillStyle = 'rgba(84, 210, 255, 0.16)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(gx, gy, Math.max(4, this.windGust.radius * scale), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (this.stormEyeZone && this.mode === 'playing') {
+      const sx = cx + this.stormEyeZone.x * scale;
+      const sy = cy + this.stormEyeZone.z * scale;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(84, 242, 168, 0.85)';
+      ctx.fillStyle = 'rgba(84, 242, 168, 0.14)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(sx, sy, Math.max(5, 22 * scale), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Headland reefs
     ctx.fillStyle = 'rgba(148, 166, 198, 0.65)';
@@ -8127,6 +9080,7 @@ export class NavalGymScene {
       mineCooldown: this.mineCooldown,
       shipClass: this.shipClass,
       equippedFigurehead: this.equippedFigurehead,
+      equippedHullModule: this.equippedHullModule,
       milesSailed: Number(this.milesSailed.toFixed(1)),
       shotsFired: this.shotsFired,
       shotsHit: this.shotsHit,
@@ -8152,6 +9106,14 @@ export class NavalGymScene {
         this.treasureSpot && !this.treasureSpot.collected
           ? Math.round(Math.hypot(this.treasureSpot.x - this.ship.x, this.treasureSpot.z - this.ship.z))
           : null,
+      treasureBearingDeg:
+        this.treasureSpot && !this.treasureSpot.collected
+          ? computeCompassBearingDeg(this.ship.x, this.ship.z, this.treasureSpot.x, this.treasureSpot.z)
+          : null,
+      windGustActive:
+        this.mode === 'playing' && isInsideWindGust(this.ship.x, this.ship.z, this.windGust),
+      vortexBoostActive: this.vortexBoostTimer > 0,
+      waveBounty: this.waveBounty ? { ...this.waveBounty } : null,
     });
   }
 
@@ -8184,6 +9146,12 @@ export class NavalGymScene {
     this.renderer.domElement.removeEventListener('contextmenu', this.handleContextMenu);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
+    this.playerMixer?.stopAllAction();
+    if (this.playerBuilt?.visualBody) {
+      this.playerMixer?.uncacheRoot(this.playerBuilt.visualBody);
+    }
+    this.playerMixer = null;
+    this.playerAnimActions = {};
     this.clearVfx();
     this.renderer.domElement.remove();
     this.vfxCanvas.remove();
@@ -8195,22 +9163,21 @@ export class NavalGymScene {
     this.foamTexture?.dispose();
     this.sharedBurstGeo.dispose();
     this.sharedSplinterGeo.dispose();
+    this.instBurstMat?.dispose();
+    this.instSplinterMat?.dispose();
+    this.instProjMat?.dispose();
     this.sharedSmokeGeo.dispose();
     this.sharedBallGeo.dispose();
-    this.sharedBallCrestGeo.dispose();
     this.sharedMineKegGeo.dispose();
     this.sharedMineBandGeo.dispose();
     this.sharedMineEmberGeo.dispose();
     this.sharedMineKegMat.dispose();
     this.sharedMineBandMat.dispose();
-    for (const m of this.sharedSplinterMats) m.dispose();
-    for (const m of this.sharedBurstMats.values()) m.dispose();
-    for (const m of this.sharedBallMats.values()) m.dispose();
     for (const sp of this.smokePuffPool) sp.mat.dispose();
     this.smokePuffPool = [];
-    this.particlePool = [];
     this.envTexture?.dispose();
     this.envTexture = null;
+    this.radarStaticCanvas = null;
     this.audio.dispose();
     this.renderer.dispose();
   }

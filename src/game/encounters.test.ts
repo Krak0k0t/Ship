@@ -22,7 +22,7 @@ test('encounters: merchant offers purchase repairs and temporary run buffs clean
   let morale = 50;
   let charmBought = false;
 
-  assert.equal(MERCHANT_OFFER_IDS.length, 5);
+  assert.equal(MERCHANT_OFFER_IDS.length, 7);
 
   const hullBuy = purchaseMerchantOffer({
     offerId: 'hullPatch',

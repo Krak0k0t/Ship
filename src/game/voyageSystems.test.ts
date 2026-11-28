@@ -7,12 +7,16 @@ import {
   stepShipState,
 } from './sailingPhysics';
 import {
+  advanceWaveBounty,
   computeEndlessMutatorModifiers,
   computeRelicModifiers,
+  isInsideWindGust,
   pickEndlessMutators,
   pickRandomUnownedRelic,
   pickRouteChoices,
+  pickWaveBounty,
   resolveBoardingSpoils,
+  spawnWindGust,
 } from './voyageSystems';
 
 test('computeRakingShotMultiplier rewards bow/stern crossing-the-T shots', () => {
@@ -60,4 +64,26 @@ test('sea routes, endless mutators, and boarding spoils resolve deterministicall
   const powderSpoil = resolveBoardingSpoils('powder', 40, 100, 20, 24);
   assert.equal(powderSpoil.resetCooldowns, true);
   assert.equal(powderSpoil.nextStormRage, 55);
+});
+
+test('trade wind gusts detect interior vessels and wave bounties complete once without double reward', () => {
+  const gust = spawnWindGust(1, 0, 0, Math.PI * 0.25, 0.5);
+  assert.equal(isInsideWindGust(gust.x, gust.z, gust), true);
+  assert.equal(isInsideWindGust(gust.x + 40, gust.z + 40, gust), false);
+  assert.equal(isInsideWindGust(gust.x, gust.z, { ...gust, life: 0 }), false);
+
+  const bounty = pickWaveBounty(2, 1, 0.05);
+  assert.equal(bounty.id, 'crestHits');
+  assert.equal(bounty.completed, false);
+  const step1 = advanceWaveBounty(bounty, 'ramOrBoard', 1);
+  assert.equal(step1.justCompleted, false);
+  assert.equal(step1.nextState?.progress, 0);
+
+  const step2 = advanceWaveBounty(bounty, 'crestHits', bounty.target + 5);
+  assert.equal(step2.justCompleted, true);
+  assert.equal(step2.nextState?.completed, true);
+  assert.equal(step2.nextState?.progress, bounty.target);
+
+  const step3 = advanceWaveBounty(step2.nextState, 'crestHits', 1);
+  assert.equal(step3.justCompleted, false);
 });

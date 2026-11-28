@@ -1,5 +1,6 @@
 export type ShipClassId = 'sloop' | 'frigate' | 'manowar';
 export type FigureheadId = 'none' | 'ram' | 'serpent' | 'phoenix';
+export type HullModuleId = 'standard' | 'ironRam' | 'icebreaker' | 'auxSails';
 export type CaptainPerkId =
   | 'ironDiscipline'
   | 'greekFiremaster'
@@ -82,6 +83,8 @@ export interface FigureheadSpec {
   burnBonusMult: number;
   hpBonus: number;
   goldBonusPct: number;
+  dreadAuraSlow: number;
+  obstacleDamageReduction: number;
 }
 
 export const FIGUREHEAD_IDS: FigureheadId[] = ['none', 'ram', 'serpent', 'phoenix'];
@@ -94,6 +97,8 @@ export const FIGUREHEAD_SPECS: Record<FigureheadId, FigureheadSpec> = {
     burnBonusMult: 1.0,
     hpBonus: 0,
     goldBonusPct: 0,
+    dreadAuraSlow: 0,
+    obstacleDamageReduction: 0,
   },
   ram: {
     id: 'ram',
@@ -102,6 +107,8 @@ export const FIGUREHEAD_SPECS: Record<FigureheadId, FigureheadSpec> = {
     burnBonusMult: 1.0,
     hpBonus: 15,
     goldBonusPct: 0,
+    dreadAuraSlow: 0,
+    obstacleDamageReduction: 0.15,
   },
   serpent: {
     id: 'serpent',
@@ -110,6 +117,8 @@ export const FIGUREHEAD_SPECS: Record<FigureheadId, FigureheadSpec> = {
     burnBonusMult: 1.0,
     hpBonus: 0,
     goldBonusPct: 18,
+    dreadAuraSlow: 0.22,
+    obstacleDamageReduction: 0,
   },
   phoenix: {
     id: 'phoenix',
@@ -118,6 +127,59 @@ export const FIGUREHEAD_SPECS: Record<FigureheadId, FigureheadSpec> = {
     burnBonusMult: 1.45,
     hpBonus: 20,
     goldBonusPct: 10,
+    dreadAuraSlow: 0,
+    obstacleDamageReduction: 0,
+  },
+};
+
+export interface HullModuleSpec {
+  id: HullModuleId;
+  cost: number;
+  ramMult: number;
+  obstacleDamageReduction: number;
+  speedMult: number;
+  turnMult: number;
+}
+
+export const HULL_MODULE_IDS: HullModuleId[] = [
+  'standard',
+  'ironRam',
+  'icebreaker',
+  'auxSails',
+];
+
+export const HULL_MODULE_SPECS: Record<HullModuleId, HullModuleSpec> = {
+  standard: {
+    id: 'standard',
+    cost: 0,
+    ramMult: 1.0,
+    obstacleDamageReduction: 0,
+    speedMult: 1.0,
+    turnMult: 1.0,
+  },
+  ironRam: {
+    id: 'ironRam',
+    cost: 165,
+    ramMult: 1.3,
+    obstacleDamageReduction: 0.12,
+    speedMult: 0.98,
+    turnMult: 1.0,
+  },
+  icebreaker: {
+    id: 'icebreaker',
+    cost: 185,
+    ramMult: 1.1,
+    obstacleDamageReduction: 0.45,
+    speedMult: 1.0,
+    turnMult: 0.97,
+  },
+  auxSails: {
+    id: 'auxSails',
+    cost: 210,
+    ramMult: 1.0,
+    obstacleDamageReduction: 0,
+    speedMult: 1.1,
+    turnMult: 1.12,
   },
 };
 

@@ -1,5 +1,4 @@
 import React from 'react';
-import { AstrolabeCrest } from './AstrolabeCrest';
 
 interface CeremonialBannerProps {
   id: number;
@@ -14,42 +13,40 @@ export const CeremonialBanner: React.FC<CeremonialBannerProps> = ({
   title,
   accent = 'gold',
 }) => {
-  const accentColor =
-    accent === 'azure' ? '#8CE2FF' : accent === 'crimson' ? '#FF8B6A' : '#FFD27D';
+  const borderClass =
+    accent === 'crimson'
+      ? 'border-orange-400/50'
+      : accent === 'azure'
+        ? 'border-[#7BE0FF]/45'
+        : 'border-[#F4C97A]/45';
+
+  const subtitleClass =
+    accent === 'crimson'
+      ? 'text-orange-200/90'
+      : accent === 'azure'
+        ? 'text-[#9CE6FF]/90'
+        : 'text-[#F5EAD2]/85';
 
   return (
     <div
       key={id}
       aria-live="polite"
-      className="landscape-banner pointer-events-none absolute inset-x-0 top-20 z-30 flex justify-center px-4 sm:top-24"
+      data-testid="ceremonial-banner"
+      className="landscape-banner pointer-events-none absolute inset-x-0 top-[134px] z-30 flex justify-center px-3 sm:top-[58px] xl:top-[104px]"
     >
-      <div className="animate-banner-in banner-foil-sweep relative flex max-w-md flex-col items-center overflow-hidden rounded-2xl border border-[#F4C97A]/35 bg-[#060916]/92 px-8 py-3.5 text-center shadow-[0_14px_38px_rgba(2,4,14,0.78),inset_0_1px_0_rgba(255,224,158,0.22)]">
-        <AstrolabeCrest
-          color={accentColor}
-          className="absolute top-1/2 left-1/2 h-36 w-36 -translate-x-1/2 -translate-y-1/2 opacity-[0.16]"
-        />
-        <div className="relative z-10 mb-1 flex items-center gap-3">
-          <span
-            aria-hidden="true"
-            className="banner-foil-line h-px w-12 bg-gradient-to-r from-transparent to-[#F4C97A]/80"
-          />
-          <span
-            className="text-[10px] font-extrabold tracking-[0.22em] uppercase"
-            style={{ color: accentColor }}
-          >
-            {kicker}
-          </span>
-          <span
-            aria-hidden="true"
-            className="banner-foil-line h-px w-12 bg-gradient-to-l from-transparent to-[#F4C97A]/80"
-          />
-        </div>
+      <div
+        className={`animate-banner-in flex max-w-[260px] flex-col items-center rounded-xl border bg-black/30 px-4 py-1.5 text-center shadow-[0_8px_24px_rgba(0,0,0,0.4)] backdrop-blur-md sm:max-w-[300px] ${borderClass}`}
+      >
         <h2
-          className="font-display relative z-10 text-lg font-black tracking-[0.06em] text-[#FFF8EA] sm:text-xl"
-          style={{ textShadow: '0 2px 16px rgba(255, 184, 77, 0.35)' }}
+          className="font-display text-xs font-black tracking-[0.14em] text-[#FFF8EA] uppercase drop-shadow-[0_2px_6px_rgba(0,0,0,0.85)] sm:text-sm"
         >
           {title}
         </h2>
+        {kicker && (
+          <p className={`mt-0.5 text-[10px] leading-tight font-medium sm:text-[11px] ${subtitleClass}`}>
+            {kicker}
+          </p>
+        )}
       </div>
     </div>
   );

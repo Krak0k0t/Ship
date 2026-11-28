@@ -23,7 +23,7 @@ export const HeadingChronometerTape: React.FC<HeadingChronometerTapeProps> = ({
     <div
       aria-hidden="true"
       data-testid="heading-chronometer-tape"
-      className="pointer-events-none relative mx-auto flex h-9 w-64 items-center overflow-hidden rounded-full border border-[#F4C97A]/35 bg-[#070B1A]/90 px-2 shadow-[0_6px_18px_rgba(2,5,16,0.6),inset_0_1px_0_rgba(255,228,174,0.18)] sm:w-80"
+      className="pointer-events-none relative mx-auto flex h-7 w-60 items-center overflow-hidden rounded-full border border-[#F4C97A]/35 bg-[#070B1A]/90 px-2 shadow-[0_6px_18px_rgba(2,5,16,0.6),inset_0_1px_0_rgba(255,228,174,0.18)] sm:w-72"
       style={{
         maskImage:
           'linear-gradient(90deg, transparent 0%, black 14%, black 86%, transparent 100%)',

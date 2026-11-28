@@ -127,6 +127,18 @@ export type ExtraTranslationKeys = {
   actAmmo3: string;
   actAmmo4: string;
   actPause: string;
+  accTitle: string;
+  accUiScaleLabel: string;
+  accScaleCompact: string;
+  accScaleNormal: string;
+  accScaleLarge: string;
+  accColorblindLabel: string;
+  accReduceEffectsLabel: string;
+  gramophoneLabel: string;
+  continueBtn: string;
+  newVoyageBtn: string;
+  voyageModalTitle: string;
+  voyageModalSub: string;
 
   // Chapter Select Modal
   chaptersBtn: string;
@@ -317,6 +329,80 @@ export type ExtraTranslationKeys = {
   logBottleTreasureBody: string;
   logConvoyEscortedTitle: string;
   logConvoyEscortedBody: string;
+  logWindMasteryTitle: string;
+  logWindMasteryBody: string;
+
+  trackScarletTitle: string;
+  trackScarletSit: string;
+  trackKrigTitle: string;
+  trackKrigSit: string;
+  trackLeviathanTitle: string;
+  trackLeviathanSit: string;
+  trackHonorTitle: string;
+  trackHonorSit: string;
+  trackAquaticTitle: string;
+  trackAquaticSit: string;
+  trackGatesTitle: string;
+  trackGatesSit: string;
+
+  musicCarouselTitle: string;
+  musicVolLabel: string;
+  musicPrevTrack: string;
+  musicNextTrack: string;
+  musicPlay: string;
+  musicPause: string;
+  musicListToggle: string;
+  musicAwaitingFiles: string;
+  musicAutoCarouselTag: string;
+
+  windGustActiveLabel: string;
+  calloutWindGustCaught: string;
+  waveBountyHeader: string;
+  waveBountyReward: string;
+  waveBountyCompletedCallout: string;
+  bountyCrestHits: string;
+  bountyRamOrBoard: string;
+  bountyRideGusts: string;
+  bountyKegOrMine: string;
+  bountyHuntCaptain: string;
+  bountyDestroyBeacon: string;
+  bountyStormHold: string;
+
+  hullModulesTitle: string;
+  modStandardName: string;
+  modStandardDesc: string;
+  modIronRamName: string;
+  modIronRamDesc: string;
+  modIcebreakerName: string;
+  modIcebreakerDesc: string;
+  modAuxSailsName: string;
+  modAuxSailsDesc: string;
+
+  offerCursedName: string;
+  offerCursedDesc: string;
+  offerArmorName: string;
+  offerArmorDesc: string;
+
+  vortexBoostLabel: string;
+  calloutVortexBoost: string;
+
+  minimapLegendBtn: string;
+  minimapLegendTitle: string;
+  legendEnemy: string;
+  legendBoss: string;
+  legendMerchant: string;
+  legendWreck: string;
+  legendTreasure: string;
+  legendWhirlpool: string;
+  legendMine: string;
+  legendReef: string;
+
+  mobileFireBtn: string;
+  mobileAmmoWheel: string;
+  mobileAbilitiesBtn: string;
+  mobileHelmStick: string;
+  nextPageBtn: string;
+  prevPageBtn: string;
 };
 
 const EN: ExtraTranslationKeys = {
@@ -387,7 +473,7 @@ const EN: ExtraTranslationKeys = {
   figRamName: 'Iron Beak Ram',
   figRamDesc: '+35% ramming damage & +15 Hull HP.',
   figSerpentName: 'Gilded Sea Serpent',
-  figSerpentDesc: '+18% Doubloons & +10% ramming power.',
+  figSerpentDesc: '+18% Doubloons, +10% ramming & Dread Aura (-22% enemy reload within 36m).',
   figPhoenixName: 'Ember Phoenix',
   figPhoenixDesc: '+45% Fire burn damage, +20 HP & +10% Gold.',
   perkIronName: 'Iron Discipline',
@@ -622,6 +708,92 @@ const EN: ExtraTranslationKeys = {
   logBottleTreasureBody: 'A corked bottle led us to a drowned corsair’s shoal—proving the sea still hides fortunes for captains sharp enough to read the radar.',
   logConvoyEscortedTitle: 'Entry VII · Oath of the Trade Lane',
   logConvoyEscortedBody: 'No pirate thrives when merchants starve. By bringing the Wandering Brig safely through raider fire, Free Cove’s harbors thrive anew.',
+  logWindMasteryTitle: 'Entry VIII · Rider of the Trade Gusts',
+  logWindMasteryBody: 'Trimming canvas straight into silver trade-wind corridors turns the sea itself into a slingshot—outpacing squadrons and halving reload cycles.',
+
+  trackScarletTitle: 'Scarlet Witch’s War Drums',
+  trackScarletSit: 'Dusk Raid & Ritual Waters',
+  trackKrigTitle: 'Tempest of the Northern Sea',
+  trackKrigSit: 'Open-Sea Broadside Skirmish',
+  trackLeviathanTitle: 'Awakening of the Leviathan',
+  trackLeviathanSit: 'Abyssal Trench & Kraken Hunt',
+  trackHonorTitle: 'Our Honor, Our Duty',
+  trackHonorSit: 'Twilight Armada & Flagship Watch',
+  trackAquaticTitle: 'Stormbreaker Assault',
+  trackAquaticSit: 'Squall Charge & Wave Surge',
+  trackGatesTitle: 'Siege at the Sea Gates',
+  trackGatesSit: 'Fortress Battery & Final Stand',
+
+  musicCarouselTitle: 'Voyage Soundtrack',
+  musicVolLabel: 'Music',
+  musicPrevTrack: 'Previous track',
+  musicNextTrack: 'Next track',
+  musicPlay: 'Play',
+  musicPause: 'Pause',
+  musicListToggle: 'Playlist',
+  musicAwaitingFiles: 'Place the 6 .ogg files in public/music/ to enable playback',
+  musicAutoCarouselTag: 'Subdued Carousel',
+
+  windGustActiveLabel: 'Trade Gust +28% Spd',
+  calloutWindGustCaught: 'Trade Wind Gust caught! +28% speed & faster cannon reload!',
+  waveBountyHeader: 'Wave Order',
+  waveBountyReward: '+Doubloons & Morale',
+  waveBountyCompletedCallout: 'Wave Order completed! Crew cheers & coffers swell!',
+  bountyCrestHits: 'Land Wave-Crest broadsides',
+  bountyRamOrBoard: 'Ram or board enemy ships',
+  bountyRideGusts: 'Sail in Trade Wind Gusts (s)',
+  bountyKegOrMine: 'Detonate sea mines or barrels',
+  bountyHuntCaptain: 'Sink Bounty Raider Captain',
+  bountyDestroyBeacon: 'Destroy Cliff Signal Beacon',
+  bountyStormHold: 'Hold Storm Eye Zone (s)',
+
+  hullModulesTitle: 'Reinforced Hull Modules',
+  modStandardName: 'Standard Oak Cutwater',
+  modStandardDesc: 'Unmodified hull lines with balanced speed and maneuverability.',
+  modIronRamName: 'Ironclad Beak Ram',
+  modIronRamDesc: '+30% bow ramming impact & -12% reef damage (-2% speed).',
+  modIcebreakerName: 'Armored Icebreaker Prow',
+  modIcebreakerDesc: '-45% reef, rockfall & iceberg collision damage; +10% ram.',
+  modAuxSailsName: 'Auxiliary Studding Sails',
+  modAuxSailsDesc: '+10% top sailing speed & +12% rudder turn responsiveness.',
+
+  offerCursedName: 'Abyssal Cursed Shot',
+  offerCursedDesc: '+20% cannon damage & +25% armor pierce vs monsters/forts.',
+  offerArmorName: 'Smuggler Iron Plating',
+  offerArmorDesc: '+30% Hull repair immediately & -25% reef/ice collision damage.',
+
+  vortexBoostLabel: 'Vortex Slingshot +32%',
+  calloutVortexBoost: 'Whirlpool Slingshot! +32% speed & +40% ramming surge!',
+
+  minimapLegendBtn: 'Legend',
+  minimapLegendTitle: 'Radar Chart Legend',
+  legendEnemy: 'Raider / Escort Foe',
+  legendBoss: 'Boss / Bounty / Kraken',
+  legendMerchant: 'Trade Brig / Merchant',
+  legendWreck: 'Drifting Wreckage',
+  legendTreasure: 'X Treasure / Bottle',
+  legendWhirlpool: 'Whirlpool / Storm Eye',
+  legendMine: 'Armed Sea Mine',
+  legendReef: 'Reef / Cliff / Iceberg',
+
+  mobileFireBtn: 'FIRE',
+  mobileAmmoWheel: 'Ammo',
+  mobileAbilitiesBtn: 'Skills',
+  mobileHelmStick: 'Helm',
+  accTitle: 'Accessibility & Legibility',
+  accUiScaleLabel: 'UI Scale',
+  accScaleCompact: 'Compact',
+  accScaleNormal: 'Standard',
+  accScaleLarge: 'Large',
+  accColorblindLabel: 'Colorblind Shapes',
+  accReduceEffectsLabel: 'Reduce Shake & Flashes',
+  gramophoneLabel: 'Ship Gramophone',
+  continueBtn: 'Continue',
+  newVoyageBtn: 'New Voyage',
+  voyageModalTitle: 'Chart New Voyage',
+  voyageModalSub: 'Choose sea act, difficulty, and optional black contracts before casting off.',
+  nextPageBtn: 'Next',
+  prevPageBtn: 'Back',
 };
 
 const RU: ExtraTranslationKeys = {
@@ -692,7 +864,7 @@ const RU: ExtraTranslationKeys = {
   figRamName: 'Железный таран',
   figRamDesc: '+35% урона от тарана и +15 ХП корпуса.',
   figSerpentName: 'Золотой морской змей',
-  figSerpentDesc: '+18% дублонов и +10% к силе тарана.',
+  figSerpentDesc: '+18% дублонов, +10% тарана и Аура ужаса (-22% перезарядки врагов в 36м).',
   figPhoenixName: 'Огненный феникс',
   figPhoenixDesc: '+45% урона от горения, +20 ХП и +10% золота.',
   perkIronName: 'Железная дисциплина',
@@ -927,6 +1099,92 @@ const RU: ExtraTranslationKeys = {
   logBottleTreasureBody: 'Запечатанная бутылка вывела нас к затонувшему кладу — море щедро к тем, кто умеет читать радар.',
   logConvoyEscortedTitle: 'Запись VII · Закон торговой пути',
   logConvoyEscortedBody: 'Свободная бухта живет морской торговлей. Прикрыв купеческий бриг от рейдеров, мы укрепили свою славу.',
+  logWindMasteryTitle: 'Запись VIII · Всадник пассатных порывов',
+  logWindMasteryBody: 'Поймав серебряный коридор пассатного ветра, мы превратили саму стихию в пращу — быстрее эскадры и залпов.',
+
+  trackScarletTitle: 'Боевые барабаны Алой Ведьмы',
+  trackScarletSit: 'Сумеречный рейд и проклятые воды',
+  trackKrigTitle: 'Буря Северного моря',
+  trackKrigSit: 'Залпы в открытом море',
+  trackLeviathanTitle: 'Пробуждение Левиафана',
+  trackLeviathanSit: 'Глубинный разлом и Кракен',
+  trackHonorTitle: 'Наша честь, наш долг',
+  trackHonorSit: 'Дозор и эскадра на закате',
+  trackAquaticTitle: 'Штурм сквозь шквал',
+  trackAquaticSit: 'Атака под парусом на гребне',
+  trackGatesTitle: 'Осада Морских Врат',
+  trackGatesSit: 'Штурм бастионов и финал',
+
+  musicCarouselTitle: 'Саундтрек похода',
+  musicVolLabel: 'Громк.',
+  musicPrevTrack: 'Предыдущий трек',
+  musicNextTrack: 'Следующий трек',
+  musicPlay: 'Играть',
+  musicPause: 'Пауза',
+  musicListToggle: 'Плейлист',
+  musicAwaitingFiles: 'Поместите 6 файлов .ogg в public/music/ для воспроизведения',
+  musicAutoCarouselTag: 'Тихая карусель',
+
+  windGustActiveLabel: 'Пассат +28% ход',
+  calloutWindGustCaught: 'Попутный пассат! +28% скорости и быстрая перезарядка!',
+  waveBountyHeader: 'Приказ волны',
+  waveBountyReward: '+Дублоны и мораль',
+  waveBountyCompletedCallout: 'Приказ волны выполнен! Команда ликует!',
+  bountyCrestHits: 'Залпы с гребня волны',
+  bountyRamOrBoard: 'Таран или абордаж кораблей',
+  bountyRideGusts: 'Пройти по пассатам (сек)',
+  bountyKegOrMine: 'Подорвать мины или бочки',
+  bountyHuntCaptain: 'Потопить Капитана-добычу',
+  bountyDestroyBeacon: 'Уничтожить маяк на скале',
+  bountyStormHold: 'Удержать Око шторма (сек)',
+
+  hullModulesTitle: 'Модули усиления корпуса',
+  modStandardName: 'Стандартный форштевень',
+  modStandardDesc: 'Базовый дубовый киль со сбалансированным ходом и разворотом.',
+  modIronRamName: 'Тяжелый железный таран',
+  modIronRamDesc: '+30% урона от тарана носом и -12% урона от скал (-2% скорости).',
+  modIcebreakerName: 'Ледокольный нос и скулы',
+  modIcebreakerDesc: '-45% урона от рифов, льдин и камнепада; +10% урона от тарана.',
+  modAuxSailsName: 'Боковые лисели (паруса)',
+  modAuxSailsDesc: '+10% максимальной скорости хода и +12% маневренности руля.',
+
+  offerCursedName: 'Проклятые заряды бездны',
+  offerCursedDesc: '+20% урона пушек и +25% пробития брони Кракена/Призраков.',
+  offerArmorName: 'Контрабандная обшивка',
+  offerArmorDesc: '+30% починки корпуса сразу и -25% урона от рифов и айсбергов.',
+
+  vortexBoostLabel: 'Праща вихря +32%',
+  calloutVortexBoost: 'Водоворотная праща! +32% к скорости и +40% к тарану!',
+
+  minimapLegendBtn: 'Легенда',
+  minimapLegendTitle: 'Легенда радара',
+  legendEnemy: 'Враг / Конвой',
+  legendBoss: 'Босс / Капитан / Кракен',
+  legendMerchant: 'Торговый бриг',
+  legendWreck: 'Дрейфующие обломки',
+  legendTreasure: 'Клад X / Бутылка',
+  legendWhirlpool: 'Водоворот / Око шторма',
+  legendMine: 'Морская мина',
+  legendReef: 'Риф / Скала / Айсберг',
+
+  mobileFireBtn: 'ОГОНЬ',
+  mobileAmmoWheel: 'Заряд',
+  mobileAbilitiesBtn: 'Навыки',
+  mobileHelmStick: 'Штурвал',
+  accTitle: 'Доступность и читаемость',
+  accUiScaleLabel: 'Масштаб UI',
+  accScaleCompact: 'Компакт',
+  accScaleNormal: 'Норма',
+  accScaleLarge: 'Крупный',
+  accColorblindLabel: 'Режим дальтоников',
+  accReduceEffectsLabel: 'Убрать тряску и вспышки',
+  gramophoneLabel: 'Судовой граммофон',
+  continueBtn: 'Продолжить',
+  newVoyageBtn: 'Новое плавание',
+  voyageModalTitle: 'Подготовка к плаванию',
+  voyageModalSub: 'Выберите акт, сложность и чёрные контракты перед выходом в море.',
+  nextPageBtn: 'Дальше',
+  prevPageBtn: 'Назад',
 };
 
 // Provide complete overrides per language while cleanly reusing concise terms where appropriate
@@ -972,6 +1230,8 @@ const FR: ExtraTranslationKeys = {
   statAccuracy: 'Précision',
   statCombo: 'Combo Max',
   statMorale: 'Moral Final',
+  nextPageBtn: 'Suivant',
+  prevPageBtn: 'Retour',
 };
 
 const DE: ExtraTranslationKeys = {
@@ -1010,6 +1270,8 @@ const DE: ExtraTranslationKeys = {
   statAccuracy: 'Trefferquote',
   statCombo: 'Max. Kombo',
   statMorale: 'Endmoral',
+  nextPageBtn: 'Weiter',
+  prevPageBtn: 'Zurück',
 };
 
 const ES: ExtraTranslationKeys = {
@@ -1048,6 +1310,8 @@ const ES: ExtraTranslationKeys = {
   statAccuracy: 'Precisión',
   statCombo: 'Combo Máx.',
   statMorale: 'Moral Final',
+  nextPageBtn: 'Siguiente',
+  prevPageBtn: 'Atrás',
 };
 
 const PT: ExtraTranslationKeys = {
@@ -1086,6 +1350,8 @@ const PT: ExtraTranslationKeys = {
   statAccuracy: 'Precisão',
   statCombo: 'Combo Máx.',
   statMorale: 'Moral Final',
+  nextPageBtn: 'Próximo',
+  prevPageBtn: 'Voltar',
 };
 
 const UK: ExtraTranslationKeys = {
@@ -1124,6 +1390,8 @@ const UK: ExtraTranslationKeys = {
   statAccuracy: 'Влучність',
   statCombo: 'Макс. серія',
   statMorale: 'Фінальна мораль',
+  nextPageBtn: 'Далі',
+  prevPageBtn: 'Назад',
 };
 
 const ZH: ExtraTranslationKeys = {
@@ -1162,6 +1430,8 @@ const ZH: ExtraTranslationKeys = {
   statAccuracy: '命中率',
   statCombo: '最高连击',
   statMorale: '最终士气',
+  nextPageBtn: '下一页',
+  prevPageBtn: '上一页',
 };
 
 const JA: ExtraTranslationKeys = {
@@ -1200,6 +1470,8 @@ const JA: ExtraTranslationKeys = {
   statAccuracy: '命中率',
   statCombo: '最大コンボ',
   statMorale: '最終士気',
+  nextPageBtn: '次へ',
+  prevPageBtn: '戻る',
 };
 
 const AR: ExtraTranslationKeys = {
@@ -1237,6 +1509,8 @@ const AR: ExtraTranslationKeys = {
   statAccuracy: 'الدقة',
   statCombo: 'أعلى تتابع',
   statMorale: 'المعنويات',
+  nextPageBtn: 'التالي',
+  prevPageBtn: 'رجوع',
 };
 
 const PL: ExtraTranslationKeys = {
@@ -1274,6 +1548,8 @@ const PL: ExtraTranslationKeys = {
   statAccuracy: 'Celność',
   statCombo: 'Maks. seria',
   statMorale: 'Morale końcowe',
+  nextPageBtn: 'Dalej',
+  prevPageBtn: 'Wstecz',
 };
 
 const IT: ExtraTranslationKeys = {
@@ -1311,6 +1587,8 @@ const IT: ExtraTranslationKeys = {
   statAccuracy: 'Precisione',
   statCombo: 'Combo Max',
   statMorale: 'Morale Finale',
+  nextPageBtn: 'Avanti',
+  prevPageBtn: 'Indietro',
 };
 
 const VI: ExtraTranslationKeys = {
@@ -1348,6 +1626,8 @@ const VI: ExtraTranslationKeys = {
   statAccuracy: 'Độ Chính Xác',
   statCombo: 'Chuỗi Cao Nhất',
   statMorale: 'Sĩ Khí Cuối',
+  nextPageBtn: 'Tiếp',
+  prevPageBtn: 'Quay lại',
 };
 
 const FA: ExtraTranslationKeys = {
@@ -1385,6 +1665,8 @@ const FA: ExtraTranslationKeys = {
   statAccuracy: 'دقت',
   statCombo: 'اوج زنجیره',
   statMorale: 'روحیه نهایی',
+  nextPageBtn: 'بعدی',
+  prevPageBtn: 'قبلی',
 };
 
 const QYA: ExtraTranslationKeys = {

@@ -9,16 +9,17 @@ import { GameHud } from './components/GameHud';
 import { HarborModal } from './components/HarborModal';
 import { SecretsModal } from './components/SecretsModal';
 import { StatusModal } from './components/StatusModal';
-import { TitleOverlay } from './components/TitleOverlay';
+import { MainMenu } from './components/MainMenu';
 import { TuningDock } from './components/TuningDock';
 import { ViewportAtmosphereOverlay } from './components/ViewportAtmosphereOverlay';
+import { useDeviceType } from './hooks/useDeviceType';
 import { getBossUltimatumKey } from './game/lore';
 import {
   getBossPhase2Key,
   type BlackContractId,
   type ShipCrestId,
 } from './game/contracts';
-import { dispatchCoinFly, dispatchSparkBurst } from './game/uiEffects';
+import { computeUiScaleFactor, dispatchCoinFly, dispatchSparkBurst } from './game/uiEffects';
 import {
   ACT_SPECS,
   WEATHER_SPECS,
@@ -35,6 +36,7 @@ import {
   unlockCaptainPerk,
   unlockOrEquipCrest,
   unlockOrEquipFigurehead,
+  unlockOrEquipHullModule,
   unlockOrEquipShipClass,
   type ActId,
   type CaptainProfile,
@@ -44,6 +46,11 @@ import {
   type WeatherId,
 } from './game/campaign';
 import type { CaptainLogId } from './game/voyageSystems';
+import {
+  DEFAULT_SUBDUED_MUSIC_VOLUME,
+  MUSIC_TRACKS,
+  type MusicCarouselState,
+} from './game/musicCatalog';
 import { SECRET_QUEST_SPECS, type SecretQuestId } from './game/secrets';
 import {
   DEFAULT_SEA_PARAMS,
@@ -57,7 +64,12 @@ import {
   saveGameSettings,
   type GameSettings,
 } from './game/settings';
-import type { CaptainPerkId, FigureheadId, ShipClassId } from './game/shipClasses';
+import type {
+  CaptainPerkId,
+  FigureheadId,
+  HullModuleId,
+  ShipClassId,
+} from './game/shipClasses';
 import {
   createDefaultRunMerchantBuffs,
   type MerchantOfferId,
@@ -124,6 +136,7 @@ const INITIAL_HUD: HudSnapshot = {
   mineCooldown: 0,
   shipClass: 'sloop',
   equippedFigurehead: 'none',
+  equippedHullModule: 'standard',
   milesSailed: 0,
   shotsFired: 0,
   shotsHit: 0,
@@ -144,11 +157,26 @@ const INITIAL_HUD: HudSnapshot = {
   convoyHp: null,
   convoyMaxHp: null,
   treasureDistMeters: null,
+  treasureBearingDeg: null,
+  windGustActive: false,
+  vortexBoostActive: false,
+  waveBounty: null,
 };
 
 export function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<NavalGymScene | null>(null);
+  const { isMobile } = useDeviceType();
+  const isMobileRef = useRef(isMobile);
+
+  useEffect(() => {
+    isMobileRef.current = isMobile;
+    document.documentElement.dataset.device = isMobile ? 'mobile' : 'desktop';
+    sceneRef.current?.syncExternalState({
+      isMobile,
+      inputMode: isMobile ? 'touch' : 'keyboard',
+    });
+  }, [isMobile]);
 
   const [mode, setMode] = useState<SceneMode>('title');
   const [language, setLanguage] = useState<LanguageCode>('en');
@@ -168,6 +196,7 @@ export function App() {
   const [chronicleOpen, setChronicleOpen] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
   const [chaptersOpen, setChaptersOpen] = useState(false);
+  const [voyageModalOpen, setVoyageModalOpen] = useState(false);
   const [lastVictoryReward, setLastVictoryReward] = useState(0);
   const [lastVictoryScore, setLastVictoryScore] = useState<number | null>(null);
   const [runBestCombo, setRunBestCombo] = useState(0);
@@ -175,8 +204,18 @@ export function App() {
   const [muted, setMuted] = useState(false);
   const [tuningOpen, setTuningOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [seaParams, setSeaParams] = useState<SeaParams>({ ...DEFAULT_SEA_PARAMS });
-  const [bloomStrength, setBloomStrength] = useState(0.26);
+  const [SeaParamsState, setSeaParams] = useState<SeaParams>({ ...DEFAULT_SEA_PARAMS });
+  void SeaParamsState;
+  const seaParams = SeaParamsState;
+  const [bloomStrength, setBloomStrength] = useState(0.18);
+  const [musicState, setMusicState] = useState<MusicCarouselState>({
+    currentIndex: 0,
+    playing: false,
+    musicVolume: DEFAULT_SUBDUED_MUSIC_VOLUME,
+    availableCount: 0,
+    hasAudioFiles: false,
+    blockedByAutoplay: false,
+  });
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [banner, setBanner] = useState<{
     id: number;
@@ -190,9 +229,18 @@ export function App() {
     weather: 'tailwind',
   });
 
+  const lastHoverElRef = useRef<Element | null>(null);
+  const uiScaleFactor = computeUiScaleFactor(settings.uiScale);
+
   useEffect(() => {
     document.body.dataset.state = mode;
   }, [mode]);
+
+  useEffect(() => {
+    document.documentElement.dataset.reduceEffects = settings.reduceEffects ? '1' : '0';
+    document.documentElement.dataset.uiScale = settings.uiScale;
+    document.documentElement.style.setProperty('--hud-scale', String(uiScaleFactor));
+  }, [settings.reduceEffects, settings.uiScale, uiScaleFactor]);
 
   useEffect(() => {
     document.body.dataset.modalOpen =
@@ -201,10 +249,11 @@ export function App() {
       chronicleOpen ||
       controlsOpen ||
       chaptersOpen ||
+      voyageModalOpen ||
       hud.activeEncounterModal !== null
         ? '1'
         : '0';
-  }, [harborOpen, secretsOpen, chronicleOpen, controlsOpen, chaptersOpen, hud.activeEncounterModal]);
+  }, [harborOpen, secretsOpen, chronicleOpen, controlsOpen, chaptersOpen, voyageModalOpen, hud.activeEncounterModal]);
 
   useEffect(() => {
     if (hud.comboStreak > runBestCombo) {
@@ -238,8 +287,12 @@ export function App() {
           };
         }
       } else if (hud.weather !== prev.weather) {
+        const shortHint =
+          language === 'en'
+            ? 'Adjust your tack'
+            : t.calloutWeatherShift.split('—')[1]?.trim() || t.calloutWeatherShift;
         nextBanner = {
-          kicker: t.calloutWeatherShift,
+          kicker: shortHint,
           title: t[WEATHER_SPECS[hud.weather].labelKey],
           accent: hud.weather === 'squall' ? 'crimson' : hud.weather === 'tailwind' ? 'azure' : 'gold',
         };
@@ -302,6 +355,7 @@ export function App() {
             return;
           } else if (controlsOpen) setControlsOpen(false);
           else if (chaptersOpen) setChaptersOpen(false);
+          else if (voyageModalOpen) setVoyageModalOpen(false);
           else if (harborOpen) setHarborOpen(false);
           else if (secretsOpen) setSecretsOpen(false);
           else if (chronicleOpen) setChronicleOpen(false);
@@ -321,6 +375,7 @@ export function App() {
     handleToggleFullscreen,
     controlsOpen,
     chaptersOpen,
+    voyageModalOpen,
     harborOpen,
     secretsOpen,
     chronicleOpen,
@@ -510,14 +565,22 @@ export function App() {
       initialProfile.shipClass,
       initialProfile.equippedFigurehead,
       initialProfile.unlockedPerks,
+      initialProfile.equippedHullModule,
     );
     scene.setBindings(initialSettings.bindings);
     scene.setMasterVolume(initialSettings.masterVolume);
     scene.setGraphicsQuality(initialSettings.graphicsQuality);
+    scene.setReduceEffects(initialSettings.reduceEffects);
     if (initialProfile.unlockedAct > 1) {
       scene.setAct(initialProfile.unlockedAct);
     }
     sceneRef.current = scene;
+    scene.syncExternalState({
+      isMobile: isMobileRef.current,
+      inputMode: isMobileRef.current ? 'touch' : 'keyboard',
+    });
+    setMusicState(scene.getMusicState());
+    const unsubMusic = scene.subscribeMusicState((nextMusic) => setMusicState(nextMusic));
 
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1') {
@@ -525,6 +588,7 @@ export function App() {
     }
 
     return () => {
+      unsubMusic();
       scene.dispose();
       sceneRef.current = null;
     };
@@ -556,6 +620,7 @@ export function App() {
     sceneRef.current?.setBindings(next.bindings);
     sceneRef.current?.setMasterVolume(next.masterVolume);
     sceneRef.current?.setGraphicsQuality(next.graphicsQuality);
+    sceneRef.current?.setReduceEffects(next.reduceEffects);
   };
 
   const handleSelectAct = (actId: ActId) => {
@@ -583,6 +648,7 @@ export function App() {
     setChronicleOpen(false);
     setControlsOpen(false);
     setChaptersOpen(false);
+    setVoyageModalOpen(false);
     setLastVictoryScore(null);
     setRunBestCombo(0);
     if (selectedMode === 'endless') {
@@ -660,6 +726,7 @@ export function App() {
         updated.shipClass,
         updated.equippedFigurehead,
         updated.unlockedPerks,
+        updated.equippedHullModule,
       );
       return updated;
     });
@@ -684,6 +751,7 @@ export function App() {
         updated.shipClass,
         updated.equippedFigurehead,
         updated.unlockedPerks,
+        updated.equippedHullModule,
       );
       return updated;
     });
@@ -708,6 +776,22 @@ export function App() {
         updated.shipClass,
         updated.equippedFigurehead,
         updated.unlockedPerks,
+        updated.equippedHullModule,
+      );
+      return updated;
+    });
+  };
+
+  const handleSelectHullModule = (moduleId: HullModuleId) => {
+    setProfile((prev) => {
+      const { profile: updated, changed } = unlockOrEquipHullModule(prev, moduleId);
+      if (!changed) return prev;
+      saveCaptainProfile(updated);
+      sceneRef.current?.setShipLoadout(
+        updated.shipClass,
+        updated.equippedFigurehead,
+        updated.unlockedPerks,
+        updated.equippedHullModule,
       );
       return updated;
     });
@@ -725,7 +809,12 @@ export function App() {
     sceneRef.current?.setUpgrades(fresh.upgrades);
     sceneRef.current?.setOfficers(fresh.activeOfficers);
     sceneRef.current?.setCrest(fresh.equippedCrest);
-    sceneRef.current?.setShipLoadout(fresh.shipClass, fresh.equippedFigurehead, fresh.unlockedPerks);
+    sceneRef.current?.setShipLoadout(
+      fresh.shipClass,
+      fresh.equippedFigurehead,
+      fresh.unlockedPerks,
+      fresh.equippedHullModule,
+    );
     sceneRef.current?.setContracts([]);
     sceneRef.current?.setAct(1);
   };
@@ -735,6 +824,7 @@ export function App() {
     setHarborOpen(false);
     setControlsOpen(false);
     setChaptersOpen(false);
+    setVoyageModalOpen(false);
     sceneRef.current?.returnToMenu();
   };
 
@@ -774,7 +864,28 @@ export function App() {
   };
 
   return (
-    <main className="relative h-full w-full overflow-hidden bg-[#070B18]">
+    <main
+      onPointerOver={(e) => {
+        if (e.pointerType === 'touch') return;
+        const targetEl = e.target instanceof Element ? e.target.closest('button:not(:disabled), select') : null;
+        if (!targetEl) {
+          lastHoverElRef.current = null;
+          return;
+        }
+        if (lastHoverElRef.current !== targetEl) {
+          lastHoverElRef.current = targetEl;
+          sceneRef.current?.playUiHover();
+        }
+      }}
+      onClickCapture={(e) => {
+        const targetBtn =
+          e.target instanceof Element ? e.target.closest('button:not(:disabled), [role="button"]') : null;
+        if (!targetBtn) return;
+        if (targetBtn.getAttribute('data-gramophone-btn') === 'true') return;
+        sceneRef.current?.playUiClick();
+      }}
+      className="relative h-full w-full overflow-hidden bg-[#070B18]"
+    >
       <div ref={mountRef} data-testid="naval-canvas-mount" className="absolute inset-0 h-full w-full" />
 
       <ViewportAtmosphereOverlay
@@ -784,17 +895,27 @@ export function App() {
         crestReady={hud.crestReady}
         smokeActive={hud.smokeActive}
         stormWakeActive={hud.stormWakeActive}
+        reduceEffects={settings.reduceEffects}
       />
 
       {mode === 'title' && (
-        <TitleOverlay
+        <MainMenu
           language={language}
           difficulty={difficulty}
           selectedAct={selectedAct}
           selectedMode={selectedMode}
           profile={profile}
           activeContracts={activeContracts}
+          muted={muted}
           isFullscreen={isFullscreen}
+          isMobile={isMobile}
+          musicState={musicState}
+          tracks={MUSIC_TRACKS}
+          reduceEffects={settings.reduceEffects}
+          voyageModalOpen={voyageModalOpen}
+          onToggleMute={handleToggleMute}
+          onOpenVoyageModal={() => setVoyageModalOpen(true)}
+          onCloseVoyageModal={() => setVoyageModalOpen(false)}
           onChangeLanguage={handleChangeLanguage}
           onChangeDifficulty={handleChangeDifficulty}
           onSelectAct={handleSelectAct}
@@ -803,11 +924,18 @@ export function App() {
           onOpenHarbor={() => setHarborOpen(true)}
           onOpenSecrets={() => setSecretsOpen(true)}
           onOpenChronicle={() => setChronicleOpen(true)}
-          onOpenChapters={() => setChaptersOpen(true)}
-          onOpenControls={() => setControlsOpen(true)}
+          onOpenSettings={() => setControlsOpen(true)}
           onResetCampaign={handleResetCampaign}
           onToggleFullscreen={handleToggleFullscreen}
-          onStart={launchSelectedVoyage}
+          onSelectTrack={(idx) => sceneRef.current?.selectMusicTrack(idx)}
+          onNextTrack={() => sceneRef.current?.nextMusicTrack()}
+          onPrevTrack={() => sceneRef.current?.prevMusicTrack()}
+          onToggleMusicPlay={() => sceneRef.current?.toggleMusicPlay()}
+          onChangeMusicVolume={(vol) => sceneRef.current?.setMusicVolume(vol)}
+          onSliderRustle={() => sceneRef.current?.playSliderRustle()}
+          onGramophoneClick={() => sceneRef.current?.playGramophoneClick()}
+          onContinue={launchSelectedVoyage}
+          onStartNewGame={launchSelectedVoyage}
         />
       )}
 
@@ -820,10 +948,15 @@ export function App() {
           muted={muted}
           tuningOpen={tuningOpen}
           isFullscreen={isFullscreen}
+          isMobile={isMobile}
+          colorblindMode={settings.colorblindMode}
+          reduceEffects={settings.reduceEffects}
+          uiScaleFactor={uiScaleFactor}
           onChangeLanguage={handleChangeLanguage}
           onStepSail={(d) => sceneRef.current?.changeSail(d)}
           onSelectAmmo={(a: AmmoType) => sceneRef.current?.setAmmo(a)}
           onFire={(side) => sceneRef.current?.fireBroadside(side)}
+          onFirePrimary={() => sceneRef.current?.fireMobilePrimary()}
           onTriggerSurge={() => sceneRef.current?.triggerSurge()}
           onTriggerHarpoon={() => sceneRef.current?.triggerHarpoon()}
           onTriggerSmoke={() => sceneRef.current?.triggerSmoke()}
@@ -932,6 +1065,7 @@ export function App() {
           onUnlockPerk={handleUnlockPerk}
           onSelectCrest={handleSelectCrest}
           onSelectFigurehead={handleSelectFigurehead}
+          onSelectHullModule={handleSelectHullModule}
           onSailSelectedAct={launchSelectedVoyage}
           onClose={() => setHarborOpen(false)}
         />
@@ -957,6 +1091,12 @@ export function App() {
         <ControlsModal
           language={language}
           settings={settings}
+          musicState={musicState}
+          tracks={MUSIC_TRACKS}
+          onToggleMusicPlay={() => sceneRef.current?.toggleMusicPlay()}
+          onPrevTrack={() => sceneRef.current?.prevMusicTrack()}
+          onNextTrack={() => sceneRef.current?.nextMusicTrack()}
+          onChangeMusicVolume={(vol) => sceneRef.current?.setMusicVolume(vol)}
           onChangeSettings={handleChangeSettings}
           onSliderRustle={() => sceneRef.current?.playSliderRustle()}
           onClose={() => setControlsOpen(false)}
@@ -1002,16 +1142,18 @@ export function App() {
 
       <CursorSparkOverlay
         trailEnabled={
-          mode === 'title' ||
-          harborOpen ||
-          secretsOpen ||
-          chronicleOpen ||
-          controlsOpen ||
-          chaptersOpen ||
-          hud.activeEncounterModal !== null ||
-          mode === 'paused' ||
-          mode === 'victory' ||
-          mode === 'defeat'
+          !settings.reduceEffects &&
+          (mode === 'title' ||
+            voyageModalOpen ||
+            harborOpen ||
+            secretsOpen ||
+            chronicleOpen ||
+            controlsOpen ||
+            chaptersOpen ||
+            hud.activeEncounterModal !== null ||
+            mode === 'paused' ||
+            mode === 'victory' ||
+            mode === 'defeat')
         }
       />
     </main>

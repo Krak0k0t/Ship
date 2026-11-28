@@ -3,13 +3,17 @@ export type MerchantOfferId =
   | 'powderTemper'
   | 'greekPitch'
   | 'moraleFeast'
-  | 'fleetCharm';
+  | 'fleetCharm'
+  | 'cursedVolley'
+  | 'smugglerArmor';
 
 export interface RunMerchantBuffs {
   damageMult: number;
   reloadMult: number;
   speedMult: number;
   splashBurnMult: number;
+  armorPierceBonus: number;
+  collisionReduction: number;
   purchasesCount: number;
 }
 
@@ -25,6 +29,8 @@ export const MERCHANT_OFFER_IDS: MerchantOfferId[] = [
   'greekPitch',
   'moraleFeast',
   'fleetCharm',
+  'cursedVolley',
+  'smugglerArmor',
 ];
 
 export const MERCHANT_OFFER_SPECS: Record<MerchantOfferId, MerchantOfferSpec> = {
@@ -33,6 +39,8 @@ export const MERCHANT_OFFER_SPECS: Record<MerchantOfferId, MerchantOfferSpec> = 
   greekPitch: { id: 'greekPitch', cost: 45, repeatable: true },
   moraleFeast: { id: 'moraleFeast', cost: 30, repeatable: true },
   fleetCharm: { id: 'fleetCharm', cost: 70, repeatable: false },
+  cursedVolley: { id: 'cursedVolley', cost: 60, repeatable: true },
+  smugglerArmor: { id: 'smugglerArmor', cost: 50, repeatable: true },
 };
 
 export function createDefaultRunMerchantBuffs(): RunMerchantBuffs {
@@ -41,6 +49,8 @@ export function createDefaultRunMerchantBuffs(): RunMerchantBuffs {
     reloadMult: 1.0,
     speedMult: 1.0,
     splashBurnMult: 1.0,
+    armorPierceBonus: 0,
+    collisionReduction: 0,
     purchasesCount: 0,
   };
 }
@@ -104,6 +114,16 @@ export function purchaseMerchantOffer(input: MerchantPurchaseInput): MerchantPur
       nextBuffs.speedMult = Number((nextBuffs.speedMult * 1.12).toFixed(2));
       nextBuffs.reloadMult = Number((nextBuffs.reloadMult * 0.8).toFixed(2));
       fleetCharmBought = true;
+      break;
+    case 'cursedVolley':
+      nextBuffs.damageMult = Number(Math.min(2.3, nextBuffs.damageMult + 0.2).toFixed(2));
+      nextBuffs.armorPierceBonus = Number(Math.min(0.75, nextBuffs.armorPierceBonus + 0.25).toFixed(2));
+      break;
+    case 'smugglerArmor':
+      nextHullHp = Math.min(input.hullMaxHp, input.hullHp + Math.round(input.hullMaxHp * 0.3));
+      nextBuffs.collisionReduction = Number(
+        Math.min(0.65, nextBuffs.collisionReduction + 0.25).toFixed(2),
+      );
       break;
   }
 

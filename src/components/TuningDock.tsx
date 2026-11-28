@@ -29,9 +29,9 @@ export const TuningDock: React.FC<TuningDockProps> = ({
     <aside
       dir={rtl ? 'rtl' : 'ltr'}
       aria-label={t.tuningTitle}
-      className="pointer-events-auto glass-obsidian-strong animate-dock-in absolute top-20 right-4 z-30 w-76 rounded-2xl p-5"
+      className="pointer-events-auto glass-obsidian-strong animate-dock-in absolute top-20 right-4 z-30 max-h-[calc(100dvh-5.5rem)] w-76 overflow-hidden rounded-2xl p-4"
     >
-      <div className="mb-4 flex items-start justify-between gap-2 border-b border-[#F4C97A]/15 pb-3">
+      <div className="mb-3 flex items-start justify-between gap-2 border-b border-[#F4C97A]/15 pb-2.5">
         <div>
           <h2 className="font-display text-base font-bold tracking-[0.03em] text-[#FFF8EA]">
             {t.tuningTitle}
@@ -48,7 +48,7 @@ export const TuningDock: React.FC<TuningDockProps> = ({
         </button>
       </div>
 
-      <div className="flex flex-col gap-3.5 text-xs">
+      <div className="flex flex-col gap-2.5 text-xs">
         <label className="flex flex-col gap-1.5">
           <div className="flex justify-between font-semibold text-[#E8DFCE]">
             <span>{t.tuningWaveHeight}</span>

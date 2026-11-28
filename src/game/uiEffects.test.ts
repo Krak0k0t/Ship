@@ -3,12 +3,22 @@ import assert from 'node:assert/strict';
 import {
   buildHeadingTicks,
   classifyHullDelta,
+  computeCannonballBlastOutTrajectory,
+  computeCannonballFlightTarget,
+  computeDeviceIsMobile,
   computeOffscreenEdgeMarker,
+  computeRadialWheelOffset,
   computeSpecularSample,
+  computeUiScaleFactor,
   computeWindTapeOffsets,
+  getColorblindAmmoShape,
+  getColorblindHullSymbol,
   getCrossedBossThresholds,
   getSignedAngleDiffDeg,
+  hasCaptainSave,
+  sampleCannonballZigzagPoint,
   sampleQuadraticBezier,
+  splitBannerTitleLines,
   stepComboStreak,
 } from './uiEffects';
 
@@ -104,4 +114,146 @@ test('classifyHullDelta distinguishes damage, heal, and unchanged states', () =>
   assert.equal(classifyHullDelta(86, 86), 'none');
 });
 
+test('computeDeviceIsMobile detects narrow touch, coarse pointer, mobile landscape, and mobile UA accurately', () => {
+  assert.equal(computeDeviceIsMobile(390, true), true);
+  assert.equal(computeDeviceIsMobile(844, true), true);
+  assert.equal(computeDeviceIsMobile(1023, true), true);
+  assert.equal(computeDeviceIsMobile(1024, true), false);
+  assert.equal(computeDeviceIsMobile(1440, false), false);
+  assert.equal(computeDeviceIsMobile(390, false), false);
 
+  // Coarse pointer (e.g. mobile/touch emulator or WebView without ontouchstart)
+  assert.equal(computeDeviceIsMobile(390, false, { viewportHeight: 844, hasCoarsePointer: true }), true);
+  // Wide phone/tablet in short landscape (e.g. 1080x480)
+  assert.equal(computeDeviceIsMobile(1080, true, { viewportHeight: 480, hasCoarsePointer: true }), true);
+  // Mobile UA (e.g. Android/iPhone iframe reporting > 1024px CSS viewport or missing ontouchstart)
+  assert.equal(computeDeviceIsMobile(1180, false, { viewportHeight: 820, hasMobileUserAgent: true }), true);
+  // Desktop touchscreen laptop (fine pointer, non-mobile UA, tall height) remains desktop
+  assert.equal(
+    computeDeviceIsMobile(1366, true, {
+      viewportHeight: 768,
+      hasCoarsePointer: false,
+      hasMobileUserAgent: false,
+    }),
+    false,
+  );
+});
+
+test('computeRadialWheelOffset distributes radial ammo buttons cleanly upward and leftward', () => {
+  const first = computeRadialWheelOffset(0, 7, 122);
+  const last = computeRadialWheelOffset(6, 7, 122);
+  assert.ok(first.x < -100);
+  assert.ok(last.y < -100);
+  assert.ok(Math.abs(Math.hypot(first.x, first.y) - 122) < 1);
+  assert.ok(Math.abs(Math.hypot(last.x, last.y) - 122) < 1);
+});
+
+test('computeUiScaleFactor and colorblind symbols return distinct accessibility values', () => {
+  assert.equal(computeUiScaleFactor('compact'), 0.9);
+  assert.equal(computeUiScaleFactor('normal'), 1);
+  assert.equal(computeUiScaleFactor('large'), 1.12);
+
+  const shapes = new Set([
+    getColorblindAmmoShape('round'),
+    getColorblindAmmoShape('chain'),
+    getColorblindAmmoShape('grape'),
+    getColorblindAmmoShape('incendiary'),
+    getColorblindAmmoShape('mortar'),
+    getColorblindAmmoShape('harpoonBolt'),
+    getColorblindAmmoShape('cursed'),
+  ]);
+  assert.equal(shapes.size, 7);
+  assert.notEqual(getColorblindHullSymbol(80), getColorblindHullSymbol(40));
+  assert.notEqual(getColorblindHullSymbol(40), getColorblindHullSymbol(15));
+});
+
+test('hasCaptainSave detects fresh empty profile vs any saved progression', () => {
+  assert.equal(
+    hasCaptainSave({
+      unlockedAct: 1,
+      doubloons: 0,
+      totalUpgradeLevel: 0,
+      hiredOfficersCount: 0,
+      endlessBestWave: 0,
+      bestScore: 0,
+      completedSecretsCount: 0,
+    }),
+    false,
+  );
+
+  assert.equal(
+    hasCaptainSave({
+      unlockedAct: 1,
+      doubloons: 533,
+      totalUpgradeLevel: 0,
+      hiredOfficersCount: 0,
+      endlessBestWave: 0,
+      bestScore: 0,
+      completedSecretsCount: 0,
+    }),
+    true,
+  );
+
+  assert.equal(
+    hasCaptainSave({
+      unlockedAct: 2,
+      doubloons: 0,
+      totalUpgradeLevel: 0,
+      hiredOfficersCount: 0,
+      endlessBestWave: 0,
+      bestScore: 0,
+      completedSecretsCount: 0,
+    }),
+    true,
+  );
+});
+
+test('computeCannonballFlightTarget projects random rightward trajectories across viewport', () => {
+  const high = computeCannonballFlightTarget(64, 120, 1440, 900, 0.9, 0.1);
+  const low = computeCannonballFlightTarget(64, 120, 1440, 900, 0.1, 0.95);
+  assert.ok(high.dx > 400);
+  assert.ok(low.dx > 350);
+  assert.ok(low.dy > high.dy);
+  assert.ok(Math.abs(high.angleDeg) < 80);
+  assert.ok(high.distancePx >= high.dx);
+});
+
+test('computeCannonballBlastOutTrajectory shoots strictly up and right across desktop and mobile viewports', () => {
+  const desktop = computeCannonballBlastOutTrajectory(1280, 720);
+  assert.ok(desktop.dx > 300);
+  assert.ok(desktop.dy < -200);
+  assert.ok(desktop.angleDeg < -20 && desktop.angleDeg > -65);
+
+  const mobile = computeCannonballBlastOutTrajectory(390, 844);
+  assert.ok(mobile.dx >= 180);
+  assert.ok(mobile.dy <= -150);
+  assert.ok(mobile.angleDeg < 0);
+});
+
+test('splitBannerTitleLines splits multi-word titles onto two balanced lines', () => {
+  assert.deepEqual(splitBannerTitleLines('Black Pennant'), ['Black', 'Pennant']);
+  assert.deepEqual(splitBannerTitleLines('Чёрный Вымпел'), ['Чёрный', 'Вымпел']);
+  assert.deepEqual(splitBannerTitleLines('La Bannière Noire'), ['La Bannière', 'Noire']);
+  assert.deepEqual(splitBannerTitleLines('ブラックペナント'), ['ブラックペナント']);
+});
+
+test('sampleCannonballZigzagPoint carves multi-turn zig-zag reversals, scales up, and fades at end', () => {
+  const s0 = sampleCannonballZigzagPoint(0, 1280, 720);
+  const s1 = sampleCannonballZigzagPoint(0.2, 1280, 720);
+  const s2 = sampleCannonballZigzagPoint(0.4, 1280, 720);
+  const s3 = sampleCannonballZigzagPoint(0.6, 1280, 720);
+  const s4 = sampleCannonballZigzagPoint(1.0, 1280, 720);
+
+  assert.equal(s0.dx, 0);
+  assert.equal(s0.dy, 0);
+  assert.equal(s0.opacity, 1);
+
+  // Verifies genuine zig-zag direction reversals (left -> right -> left -> far right-up)
+  assert.ok(s1.dx < -100 && s1.dy > 40);
+  assert.ok(s2.dx > 120);
+  assert.ok(s3.dx < -40 && s3.dy > 100);
+  assert.ok(s4.dx > 400 && s4.dy < -80);
+
+  assert.ok(s4.scale > s2.scale && s2.scale > s0.scale);
+  assert.equal(s4.opacity, 0);
+});

@@ -725,6 +725,7 @@ export function createSoftShadowTexture(): THREE.CanvasTexture {
   ctx.fillRect(0, 0, 128, 128);
 
   const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
   textureCache.set(key, tex);
   return tex;
 }

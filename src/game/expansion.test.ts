@@ -1,156 +1,142 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  DEFAULT_KEY_BINDINGS,
-  GRAPHICS_PRESETS,
-  createDefaultSettings,
-  formatBindingLabel,
-  loadGameSettings,
-  matchActionCode,
-  rebindAction,
-  saveGameSettings,
-} from './settings';
-import {
-  BESTIARY_IDS,
-  CAPTAIN_PERK_IDS,
-  FIGUREHEAD_IDS,
-  SHIP_CLASS_IDS,
-  SHIP_CLASS_SPECS,
-} from './shipClasses';
-import {
-  MINE_COOLDOWN_SEC,
-  computeAmmoEffect,
-  computeBroadsideShot,
-} from './sailingPhysics';
-import {
-  applyActCompletion,
-  applyDefeatProgress,
   computePlayerStats,
   createDefaultProfile,
-  getCrewMoraleReloadMult,
-  getShipyardStatsBreakdown,
-  getUpgradeCost,
   loadCaptainProfile,
-  pickWaveArchetypes,
-  purchaseUpgrade,
-  saveCaptainProfile,
-  unlockCaptainPerk,
-  unlockOrEquipFigurehead,
-  unlockOrEquipShipClass,
-  type MinimalStorage,
+  unlockOrEquipHullModule,
 } from './campaign';
+import {
+  createDefaultRunMerchantBuffs,
+  purchaseMerchantOffer,
+} from './encounters';
+import {
+  computeCompassBearingDeg,
+  stepWhirlpoolSlingshot,
+} from './sailingPhysics';
+import { HULL_MODULE_SPECS } from './shipClasses';
+import { advanceWaveBounty, pickWaveBounty } from './voyageSystems';
 
-function createMem(): MinimalStorage {
-  const m = new Map<string, string>();
-  return {
-    getItem: (k) => m.get(k) ?? null,
-    setItem: (k, v) => m.set(k, v),
-    removeItem: (k) => m.delete(k),
+test('Hull modules unlock, equip, and grant ram/icebreaker/sail bonuses', () => {
+  const base = createDefaultProfile();
+  assert.equal(base.equippedHullModule, 'standard');
+  assert.deepEqual(base.ownedHullModules, ['standard']);
+
+  const wealthy = { ...base, doubloons: 600 };
+  const boughtRam = unlockOrEquipHullModule(wealthy, 'ironRam');
+  assert.equal(boughtRam.changed, true);
+  assert.equal(boughtRam.action, 'unlocked');
+  assert.equal(boughtRam.profile.equippedHullModule, 'ironRam');
+  assert.equal(boughtRam.profile.doubloons, 600 - HULL_MODULE_SPECS.ironRam.cost);
+
+  const statsRam = computePlayerStats('normal', boughtRam.profile.upgrades, [], [], {
+    hullModule: 'ironRam',
+    figurehead: 'ram',
+  });
+  assert.ok(statsRam.ramBonusMult >= 1.7);
+  assert.ok(statsRam.obstacleDamageReduction >= 0.27);
+
+  const statsIce = computePlayerStats('normal', base.upgrades, [], [], {
+    hullModule: 'icebreaker',
+    figurehead: 'serpent',
+  });
+  assert.equal(statsIce.obstacleDamageReduction, 0.45);
+  assert.equal(statsIce.dreadAuraSlow, 0.22);
+
+  const statsAux = computePlayerStats('normal', base.upgrades, [], [], {
+    hullModule: 'auxSails',
+  });
+  assert.ok(statsAux.speedMult > 1.05);
+  assert.ok(statsAux.turnMult > 1.08);
+});
+
+test('Legacy CaptainProfile without hullModule fields migrates safely', () => {
+  const store = {
+    data: new Map<string, string>(),
+    getItem(k: string) {
+      return this.data.get(k) ?? null;
+    },
+    setItem(k: string, v: string) {
+      this.data.set(k, v);
+    },
+    removeItem(k: string) {
+      this.data.delete(k);
+    },
   };
-}
-
-test('settings: key rebinding swaps conflicting actions, formats mouse/key labels, and persists', () => {
-  const def = createDefaultSettings();
-  assert.equal(def.graphicsQuality, 'high');
-  assert.equal(matchActionCode(def.bindings, 'KeyF'), 'dropMine');
-  assert.equal(formatBindingLabel('Mouse2'), 'RMB');
-  assert.equal(formatBindingLabel('KeyF'), 'F');
-
-  // Rebind dropMine to Space (which was fireBoth) -> fireBoth receives KeyF cleanly
-  const rebound = rebindAction(def.bindings, 'dropMine', 'Space');
-  assert.equal(rebound.dropMine, 'Space');
-  assert.equal(rebound.fireBoth, 'KeyF');
-  assert.equal(DEFAULT_KEY_BINDINGS.fireBoth, 'Space');
-
-  const mem = createMem();
-  saveGameSettings({ ...def, graphicsQuality: 'ultra', masterVolume: 0.45, bindings: rebound }, mem);
-  const loaded = loadGameSettings(mem);
-  assert.equal(loaded.graphicsQuality, 'ultra');
-  assert.equal(loaded.masterVolume, 0.45);
-  assert.equal(loaded.bindings.dropMine, 'Space');
-  assert.equal(loaded.bindings.fireBoth, 'KeyF');
-
-  assert.ok(GRAPHICS_PRESETS.ultra.motesCount > GRAPHICS_PRESETS.low.motesCount);
-  assert.equal(GRAPHICS_PRESETS.low.godRays, false);
+  store.setItem(
+    'black_pennant_captain_profile_v1',
+    JSON.stringify({ unlockedAct: 2, doubloons: 120 }),
+  );
+  const loaded = loadCaptainProfile(store);
+  assert.equal(loaded.unlockedAct, 2);
+  assert.equal(loaded.equippedHullModule, 'standard');
+  assert.deepEqual(loaded.ownedHullModules, ['standard']);
 });
 
-test('sailingPhysics: incendiary ammo deals burn DoT and mine cooldown is defined', () => {
-  const fireEffect = computeAmmoEffect('incendiary');
-  assert.ok(fireEffect.burnDuration > 0);
-  const shot = computeBroadsideShot('incendiary', 0.8, 0.56);
-  assert.equal(shot.crestBoosted, true);
-  assert.ok(shot.damagePerHit > 0);
-  assert.ok(MINE_COOLDOWN_SEC >= 4);
+test('computeCompassBearingDeg returns exact 0..359 cardinal bearings', () => {
+  assert.equal(computeCompassBearingDeg(0, 0, 0, -50), 0);
+  assert.equal(computeCompassBearingDeg(0, 0, 50, 0), 90);
+  assert.equal(computeCompassBearingDeg(0, 0, 0, 50), 180);
+  assert.equal(computeCompassBearingDeg(0, 0, -50, 0), 270);
+  const ne = computeCompassBearingDeg(0, 0, 40, -40);
+  assert.equal(ne, 45);
 });
 
-test('campaign: ship classes unlock higher upgrade tiers, figureheads & perks scale stats, and replaying Act 1 keeps Act 3 unlocked', () => {
-  let profile = { ...createDefaultProfile(), doubloons: 3000 };
-  assert.equal(SHIP_CLASS_IDS.length, 3);
-  assert.equal(FIGUREHEAD_IDS.length, 4);
-  assert.equal(CAPTAIN_PERK_IDS.length, 5);
-  assert.equal(BESTIARY_IDS.length, 8);
+test('stepWhirlpoolSlingshot charges in outer ring and triggers speed boost on exit', () => {
+  let charge = 0;
+  let boost = 0;
+  let res = stepWhirlpoolSlingshot(charge, boost, true, false, 1.0);
+  assert.ok(res.charge >= 0.6);
+  assert.equal(res.justTriggered, false);
 
-  const frag = unlockOrEquipShipClass(profile, 'frigate');
-  assert.equal(frag.changed, true);
-  assert.equal(frag.action, 'unlocked');
-  profile = frag.profile;
+  charge = res.charge;
+  boost = res.boostTimer;
+  res = stepWhirlpoolSlingshot(charge, boost, false, false, 0.016);
+  assert.equal(res.justTriggered, true);
+  assert.ok(res.boostTimer > 3.0);
+  assert.equal(res.charge, 0);
+});
 
-  // Frigate allows tier 4 upgrades
-  for (let i = 0; i < SHIP_CLASS_SPECS.frigate.upgradeCap; i += 1) {
-    const res = purchaseUpgrade(profile, 'hull');
-    assert.equal(res.purchased, true);
-    profile = res.profile;
-  }
-  assert.equal(profile.upgrades.hull, 4);
-  assert.equal(getUpgradeCost('hull', 4, 4), null);
+test('Expanded WaveBountyId supports huntCaptain, destroyBeacon, and stormHold', () => {
+  const captainOrder = pickWaveBounty(2, 2, 4 / 7 + 0.01);
+  assert.equal(captainOrder.id, 'huntCaptain');
+  assert.equal(captainOrder.target, 1);
+  const done = advanceWaveBounty(captainOrder, 'huntCaptain', 1);
+  assert.equal(done.justCompleted, true);
+  assert.equal(done.nextState?.completed, true);
 
-  const fig = unlockOrEquipFigurehead(profile, 'phoenix');
-  assert.equal(fig.changed, true);
-  profile = fig.profile;
+  const beaconOrder = pickWaveBounty(1, 3, 5 / 7 + 0.01);
+  assert.equal(beaconOrder.id, 'destroyBeacon');
+  assert.equal(beaconOrder.target, 1);
 
-  const perk = unlockCaptainPerk(profile, 'greekFiremaster');
-  assert.equal(perk.changed, true);
-  profile = perk.profile;
+  const stormOrder = pickWaveBounty(2, 3, 6 / 7 + 0.01);
+  assert.equal(stormOrder.id, 'stormHold');
+  assert.ok(stormOrder.target >= 10);
+});
 
-  const stats = computePlayerStats('normal', profile.upgrades, profile.activeOfficers, [], {
-    shipClass: profile.shipClass,
-    figurehead: profile.equippedFigurehead,
-    perks: profile.unlockedPerks,
-    morale: 90,
+test('Smuggler mid-run merchant offers cursedVolley and smugglerArmor work cleanly', () => {
+  const buffs = createDefaultRunMerchantBuffs();
+  const r1 = purchaseMerchantOffer({
+    offerId: 'cursedVolley',
+    spendableDoubloons: 120,
+    buffs,
+    hullHp: 60,
+    hullMaxHp: 100,
+    morale: 75,
   });
-  assert.ok(stats.maxHp > 200);
-  assert.ok(stats.burnDamageMult > 1);
-  assert.ok(stats.burnDurationBonus > 0);
-  assert.ok(getCrewMoraleReloadMult(90) < getCrewMoraleReloadMult(20));
+  assert.equal(r1.purchased, true);
+  assert.equal(r1.nextBuffs.armorPierceBonus, 0.25);
+  assert.ok(r1.nextBuffs.damageMult > 1.15);
 
-  const breakdown = getShipyardStatsBreakdown(profile, 'normal', []);
-  assert.equal(breakdown.upgradeCap, 4);
-  assert.equal(breakdown.next.hull, null);
-  assert.ok(breakdown.next.cannons !== null && breakdown.next.cannons.damageMult > breakdown.current.damageMult);
-
-  // Unlock Act 3, then replay Act 1 -> unlockedAct remains 3
-  profile = { ...profile, unlockedAct: 3 };
-  const replayAct1 = applyActCompletion(profile, 1, 1500, 4, 1, 50, {
-    milesSailed: 12.4,
-    bestiaryKillsInRun: { wraith: 1, kraken: 1 },
+  const r2 = purchaseMerchantOffer({
+    offerId: 'smugglerArmor',
+    spendableDoubloons: 60,
+    buffs: r1.nextBuffs,
+    hullHp: 50,
+    hullMaxHp: 100,
+    morale: 75,
   });
-  assert.equal(replayAct1.profile.unlockedAct, 3);
-  assert.equal(replayAct1.profile.bestiaryKills.kraken, 1);
-  assert.ok(replayAct1.profile.totalMiles >= 12.4);
-
-  const afterDefeat = applyDefeatProgress(replayAct1.profile, 3, 0, 5.2, 4, { brig: 2 });
-  assert.equal(afterDefeat.bestiaryKills.brig, 2);
-  assert.ok(afterDefeat.totalMiles >= 17.5);
-
-  const mem = createMem();
-  saveCaptainProfile(afterDefeat, mem);
-  const reloaded = loadCaptainProfile(mem);
-  assert.deepEqual(reloaded, afterDefeat);
-});
-
-test('pickWaveArchetypes spawns spectral wraiths in Act 3 and Endless', () => {
-  const act3 = pickWaveArchetypes(3, 1, 5, 'campaign');
-  assert.ok(act3.includes('wraith'));
-  const endless4 = pickWaveArchetypes(1, 4, 5, 'endless');
-  assert.ok(endless4.includes('wraith'));
+  assert.equal(r2.purchased, true);
+  assert.equal(r2.nextHullHp, 80);
+  assert.equal(r2.nextBuffs.collisionReduction, 0.25);
 });

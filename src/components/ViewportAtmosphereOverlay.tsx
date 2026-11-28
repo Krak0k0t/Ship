@@ -9,6 +9,7 @@ interface ViewportAtmosphereOverlayProps {
   crestReady: boolean;
   smokeActive: boolean;
   stormWakeActive: boolean;
+  reduceEffects?: boolean;
 }
 
 const SQUALL_DROPS = [
@@ -34,15 +35,17 @@ export const ViewportAtmosphereOverlay: React.FC<ViewportAtmosphereOverlayProps>
   crestReady,
   smokeActive,
   stormWakeActive,
+  reduceEffects = false,
 }) => {
   const isPlaying = mode === 'playing';
   const speedRatio = isPlaying ? Math.max(0, Math.min(1, (speedKnots - 6.5) / 8.5)) : 0;
-  const streakOpacity = isPlaying
-    ? stormWakeActive
-      ? 0.72
-      : Math.max(crestReady ? 0.36 : 0, speedRatio * 0.42)
-    : 0;
-  const isSquall = isPlaying && weather === 'squall';
+  const streakOpacity =
+    isPlaying && !reduceEffects
+      ? stormWakeActive
+        ? 0.72
+        : Math.max(crestReady ? 0.36 : 0, speedRatio * 0.42)
+      : 0;
+  const isSquall = isPlaying && weather === 'squall' && !reduceEffects;
 
   return (
     <div
@@ -59,14 +62,14 @@ export const ViewportAtmosphereOverlay: React.FC<ViewportAtmosphereOverlayProps>
         }}
       />
 
-      {isPlaying && smokeActive && (
+      {isPlaying && smokeActive && !reduceEffects && (
         <div
           data-testid="smoke-veil-overlay"
           className="smoke-veil-vignette absolute inset-0 transition-opacity duration-300"
         />
       )}
 
-      {isPlaying && stormWakeActive && (
+      {isPlaying && stormWakeActive && !reduceEffects && (
         <div
           data-testid="storm-wake-overlay"
           className="storm-wake-rim absolute inset-0 transition-opacity duration-200"
@@ -114,28 +117,30 @@ export const ViewportAtmosphereOverlay: React.FC<ViewportAtmosphereOverlayProps>
       )}
 
       {/* Silky Bottom-Edge Drifting Twilight Sea Mist */}
-      <div
-        data-testid="edge-sea-mist"
-        className="pointer-events-none absolute inset-x-0 bottom-0 h-28 overflow-hidden sm:h-36"
-      >
+      {!reduceEffects && (
         <div
-          className="animate-mist-slow absolute -inset-x-16 bottom-0 h-full opacity-75 transition-opacity duration-500"
-          style={{
-            background: stormWakeActive
-              ? 'radial-gradient(60% 90% at 30% 100%, rgba(123, 224, 255, 0.16), transparent 72%), radial-gradient(55% 85% at 75% 100%, rgba(255, 206, 112, 0.12), transparent 70%)'
-              : crestReady
-                ? 'radial-gradient(60% 90% at 32% 100%, rgba(255, 200, 98, 0.14), transparent 72%), radial-gradient(55% 85% at 72% 100%, rgba(112, 194, 255, 0.11), transparent 70%)'
-                : 'radial-gradient(60% 90% at 30% 100%, rgba(102, 164, 236, 0.1), transparent 72%), radial-gradient(55% 85% at 75% 100%, rgba(255, 184, 77, 0.06), transparent 70%)',
-          }}
-        />
-        <div
-          className="animate-mist-reverse absolute -inset-x-16 bottom-0 h-20 opacity-65 sm:h-24"
-          style={{
-            background:
-              'radial-gradient(50% 85% at 52% 100%, rgba(132, 196, 255, 0.08), transparent 72%)',
-          }}
-        />
-      </div>
+          data-testid="edge-sea-mist"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-28 overflow-hidden sm:h-36"
+        >
+          <div
+            className="animate-mist-slow absolute -inset-x-16 bottom-0 h-full opacity-75 transition-opacity duration-500"
+            style={{
+              background: stormWakeActive
+                ? 'radial-gradient(60% 90% at 30% 100%, rgba(123, 224, 255, 0.16), transparent 72%), radial-gradient(55% 85% at 75% 100%, rgba(255, 206, 112, 0.12), transparent 70%)'
+                : crestReady
+                  ? 'radial-gradient(60% 90% at 32% 100%, rgba(255, 200, 98, 0.14), transparent 72%), radial-gradient(55% 85% at 72% 100%, rgba(112, 194, 255, 0.11), transparent 70%)'
+                  : 'radial-gradient(60% 90% at 30% 100%, rgba(102, 164, 236, 0.1), transparent 72%), radial-gradient(55% 85% at 75% 100%, rgba(255, 184, 77, 0.06), transparent 70%)',
+            }}
+          />
+          <div
+            className="animate-mist-reverse absolute -inset-x-16 bottom-0 h-20 opacity-65 sm:h-24"
+            style={{
+              background:
+                'radial-gradient(50% 85% at 52% 100%, rgba(132, 196, 255, 0.08), transparent 72%)',
+            }}
+          />
+        </div>
+      )}
 
       {/* Squall Lens Spray Droplets (Outer Margin Only) */}
       {isSquall && (
