@@ -99,6 +99,7 @@ export interface MainMenuProps {
   onChangeMusicVolume: (vol: number) => void;
   onSliderRustle: () => void;
   onGramophoneClick?: () => void;
+  onUnlockAudio?: () => void;
   onContinue: () => void;
   onStartNewGame: () => void;
 }
@@ -140,6 +141,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   onChangeMusicVolume,
   onSliderRustle,
   onGramophoneClick,
+  onUnlockAudio,
   onContinue,
   onStartNewGame,
 }) => {
@@ -206,6 +208,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   }, [clearFlightTimers]);
 
   const handleFireCannonball = () => {
+    onUnlockAudio?.();
     if (cannonShot) return;
     const btn = cannonBtnRef.current;
     const rect = btn?.getBoundingClientRect();

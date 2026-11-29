@@ -973,7 +973,7 @@ export class NavalGymScene {
     this.vfxCtx = vctx;
 
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     if (!this.isSoftwareGl) {
       this.composer = new EffectComposer(this.renderer);
@@ -2745,6 +2745,10 @@ export class NavalGymScene {
 
   public playSliderRustle(): void {
     this.audio.playSliderRustle();
+  }
+
+  public unlockAudio(): void {
+    this.audio.unlock();
   }
 
   public getMusicState(): MusicCarouselState {

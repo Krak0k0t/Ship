@@ -1,12 +1,12 @@
+import { Howl, Howler } from 'howler';
 import {
   DEFAULT_SUBDUED_MUSIC_VOLUME,
   MUSIC_TRACKS,
-  buildTrackAudioUrl,
   clampMusicVolume,
   findNextCarouselIndex,
   getInstalledMusicFiles,
   isTrackAvailable,
-  resolvePlayableTrackFilename,
+  resolvePlayableTrackUrls,
   type MusicCarouselState,
 } from '../game/musicCatalog';
 
@@ -22,20 +22,21 @@ export class NavalAudioEngine {
   private lastHoverAt = 0;
   private lastRustleAt = 0;
 
-  // Streaming OGG/MP3 Soundtrack Carousel
+  // Howler.js HTML5 Streaming Soundtrack Carousel (dual .ogg + .mp3 fallback)
   private availableFiles: string[] = getInstalledMusicFiles();
-  private musicEl: HTMLAudioElement | null = null;
+  private activeHowl: Howl | null = null;
+  private activeSoundId: number | null = null;
+  private loadedTrackIndex = -1;
   private currentTrackIndex = 0;
   private musicVolume = DEFAULT_SUBDUED_MUSIC_VOLUME;
   private musicPlaying = false;
   private userPausedMusic = false;
   private autoplayBlocked = false;
   private forceMp3Fallback = false;
+  private oggSupportedCache: boolean | null = null;
   private disposed = false;
-  private fadeTimer: number | null = null;
-  private fadeScale = 1;
   private gestureAttached = false;
-  private boundGestureUnlock: (() => void) | null = null;
+  private boundGestureUnlock: ((ev: Event) => void) | null = null;
   private musicListeners = new Set<(state: MusicCarouselState) => void>();
 
   constructor() {
@@ -44,19 +45,31 @@ export class NavalAudioEngine {
 
   private supportsOggAudio(): boolean {
     if (this.forceMp3Fallback) return false;
-    if (typeof Audio === 'undefined') return true;
+    if (this.oggSupportedCache !== null) return this.oggSupportedCache;
+    if (typeof Audio === 'undefined') {
+      this.oggSupportedCache = true;
+      return true;
+    }
     try {
       const probe = new Audio();
       const canOpus = probe.canPlayType('audio/ogg; codecs="opus"');
+      const canVorbis = probe.canPlayType('audio/ogg; codecs="vorbis"');
       const canOgg = probe.canPlayType('audio/ogg');
-      return canOpus === 'probably' || canOgg === 'probably' || canOgg === 'maybe';
+      this.oggSupportedCache =
+        canOpus === 'probably' ||
+        canVorbis === 'probably' ||
+        canOgg === 'probably' ||
+        canOgg === 'maybe';
+      return this.oggSupportedCache;
     } catch {
+      this.oggSupportedCache = false;
       return false;
     }
   }
 
   private initMusicCarousel(): void {
-    if (typeof window === 'undefined' || typeof Audio === 'undefined') return;
+    if (typeof window === 'undefined') return;
+    Howler.autoUnlock = true;
     if (!this.supportsOggAudio()) {
       this.forceMp3Fallback = true;
     }
@@ -65,18 +78,49 @@ export class NavalAudioEngine {
       this.currentTrackIndex = firstAvail;
     }
 
-    const audio = new Audio();
-    audio.preload = 'auto';
-    audio.loop = false;
-    audio.volume = this.computeEffectiveMusicGain();
-    audio.addEventListener('ended', this.handleTrackEnded);
-    audio.addEventListener('error', this.handleTrackError);
-    this.musicEl = audio;
-
-    if (this.availableFiles.length > 0) {
-      this.loadAndStartTrack(this.currentTrackIndex, true);
-    }
     this.attachAutoplayUnlockListeners();
+    if (this.availableFiles.length > 0) {
+      // Preload first track cleanly via HTML5 streaming; playback starts on first gesture (or immediately if allowed)
+      this.loadTrack(this.currentTrackIndex, false);
+    }
+  }
+
+  private ensureAudioContext(): boolean {
+    if (typeof window === 'undefined' || this.disposed) return false;
+    if (!this.ctx) {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return false;
+      this.ctx = new AudioCtx();
+      console.log('[NavalAudio] AudioContext created, state:', this.ctx.state);
+      this.ctx.addEventListener('statechange', () => {
+        if (this.ctx && !this.disposed) {
+          console.log('[NavalAudio] AudioContext state:', this.ctx.state);
+        }
+      });
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = this.muted ? 0 : this.volumeLevel;
+      this.masterGain.connect(this.ctx.destination);
+
+      this.startSeaBed();
+    }
+    return true;
+  }
+
+  private async resumeAudioContext(reason: string): Promise<void> {
+    if (!this.ctx || this.disposed) return;
+    console.log(`[NavalAudio] AudioContext state (${reason}):`, this.ctx.state);
+    if (this.ctx.state === 'suspended') {
+      try {
+        await this.ctx.resume();
+      } catch (err) {
+        console.warn(`[NavalAudio] AudioContext resume failed (${reason}):`, err);
+      }
+      if (this.ctx && !this.disposed) {
+        console.log(`[NavalAudio] AudioContext state after resume (${reason}):`, this.ctx.state);
+      }
+    }
   }
 
   private attachAutoplayUnlockListeners(): void {
@@ -90,9 +134,19 @@ export class NavalAudioEngine {
       const targetEl = ev.target instanceof Element ? ev.target : null;
       const isTransportBtn = Boolean(
         targetEl?.closest(
-          '[data-testid="soundtrack-play-btn"], [data-testid="soundtrack-next-btn"], [data-testid="soundtrack-prev-btn"], [data-testid="controls-music-play-btn"], [data-testid="controls-music-next-btn"], [data-testid="controls-music-prev-btn"]',
+          '[data-testid="soundtrack-play-btn"], [data-testid="soundtrack-next-btn"], [data-testid="soundtrack-prev-btn"], [data-testid="controls-music-play-btn"], [data-testid="controls-music-next-btn"], [data-testid="controls-music-prev-btn"], [data-testid="hud-soundtrack-play-btn"], [data-testid="hud-soundtrack-next-btn"], [data-testid="hud-soundtrack-prev-btn"]',
         ),
       );
+
+      if (this.ensureAudioContext() && this.ctx) {
+        if (this.ctx.state === 'suspended') {
+          void this.resumeAudioContext(`gesture:${ev.type}`);
+        } else {
+          console.log(`[NavalAudio] AudioContext state (gesture:${ev.type}):`, this.ctx.state);
+        }
+      }
+
+      // Synchronously unlock & play HTML5 Howl inside the active user gesture
       if (
         !isTransportBtn &&
         !this.musicPlaying &&
@@ -100,175 +154,147 @@ export class NavalAudioEngine {
         this.availableFiles.length > 0
       ) {
         this.autoplayBlocked = false;
-        this.playCurrentTrack(true);
-      }
-      if (this.ctx && this.ctx.state === 'suspended') {
-        void this.ctx.resume();
+        this.resumeOrStartMusic();
       }
     };
-    this.boundGestureUnlock = onGesture as () => void;
+    this.boundGestureUnlock = onGesture;
+    window.addEventListener('pointerdown', onGesture, { capture: true, passive: true });
     window.addEventListener('click', onGesture, { capture: true, passive: true });
     window.addEventListener('touchend', onGesture, { capture: true, passive: true });
     window.addEventListener('keydown', onGesture, { capture: true, passive: true });
-    window.addEventListener('pointerup', onGesture, { capture: true, passive: true });
   }
 
   private removeAutoplayUnlockListeners(): void {
     if (!this.gestureAttached || !this.boundGestureUnlock || typeof window === 'undefined') return;
+    window.removeEventListener('pointerdown', this.boundGestureUnlock, { capture: true });
     window.removeEventListener('click', this.boundGestureUnlock, { capture: true });
     window.removeEventListener('touchend', this.boundGestureUnlock, { capture: true });
     window.removeEventListener('keydown', this.boundGestureUnlock, { capture: true });
-    window.removeEventListener('pointerup', this.boundGestureUnlock, { capture: true });
     this.boundGestureUnlock = null;
     this.gestureAttached = false;
   }
 
-  private handleTrackEnded = (): void => {
-    if (this.userPausedMusic || this.disposed) return;
-    this.nextMusicTrack();
-  };
-
-  private handleTrackError = (): void => {
-    if (this.disposed) return;
-    if (!this.forceMp3Fallback) {
-      const track = MUSIC_TRACKS[this.currentTrackIndex];
-      const mp3 = resolvePlayableTrackFilename(track.filename, this.availableFiles, true);
-      if (mp3 && mp3.toLowerCase().endsWith('.mp3')) {
-        this.forceMp3Fallback = true;
-        this.loadAndStartTrack(this.currentTrackIndex, !this.userPausedMusic);
-        return;
-      }
-    }
-    this.musicPlaying = false;
-    this.notifyMusicListeners();
-  };
-
-  private computeEffectiveMusicGain(): number {
-    if (this.muted) return 0;
-    const shapedMusic = Math.min(1, this.musicVolume * 1.55);
-    return Math.max(
-      0,
-      Math.min(1, this.volumeLevel * shapedMusic * this.fadeScale),
-    );
+  private computeHtmlMusicVolume(): number {
+    if (this.muted || this.musicVolume <= 0) return 0;
+    return Math.max(0, Math.min(1, this.volumeLevel * Math.pow(this.musicVolume, 0.5) * 0.92));
   }
 
   private applyMusicVolume(): void {
-    if (this.musicEl) {
-      this.musicEl.volume = this.computeEffectiveMusicGain();
-    }
+    if (!this.activeHowl) return;
+    this.activeHowl.mute(this.muted);
+    this.activeHowl.volume(this.computeHtmlMusicVolume());
   }
 
-  private startFadeIn(): void {
-    if (typeof window === 'undefined') return;
-    if (this.fadeTimer !== null) {
-      window.clearInterval(this.fadeTimer);
-      this.fadeTimer = null;
-    }
-    this.fadeScale = 0.35;
-    this.applyMusicVolume();
-    this.fadeTimer = window.setInterval(() => {
-      this.fadeScale = Math.min(1, this.fadeScale + 0.16);
-      this.applyMusicVolume();
-      if (this.fadeScale >= 1 && this.fadeTimer !== null) {
-        window.clearInterval(this.fadeTimer);
-        this.fadeTimer = null;
+  private unloadActiveHowl(): void {
+    if (this.activeHowl) {
+      try {
+        this.activeHowl.stop();
+        this.activeHowl.unload();
+      } catch {
+        // ignore cleanup error
       }
-    }, 45);
+      this.activeHowl = null;
+    }
+    this.activeSoundId = null;
+    this.loadedTrackIndex = -1;
   }
 
-  private getResolvedTrackUrl(trackIndex: number): string | null {
-    const track = MUSIC_TRACKS[trackIndex];
-    const resolvedFile = resolvePlayableTrackFilename(
+  private loadTrack(index: number, autoPlay: boolean): void {
+    const safeIdx = ((index % MUSIC_TRACKS.length) + MUSIC_TRACKS.length) % MUSIC_TRACKS.length;
+    this.currentTrackIndex = safeIdx;
+    this.unloadActiveHowl();
+    this.musicPlaying = false;
+
+    const track = MUSIC_TRACKS[safeIdx];
+    const urls = resolvePlayableTrackUrls(
       track.filename,
       this.availableFiles,
       this.forceMp3Fallback || !this.supportsOggAudio(),
     );
-    return resolvedFile ? buildTrackAudioUrl(resolvedFile) : null;
-  }
 
-  private loadAndStartTrack(index: number, autoStart: boolean): void {
-    const safeIdx = ((index % MUSIC_TRACKS.length) + MUSIC_TRACKS.length) % MUSIC_TRACKS.length;
-    this.currentTrackIndex = safeIdx;
-    const nextSrc = this.getResolvedTrackUrl(safeIdx);
-
-    if (!this.musicEl || !nextSrc) {
-      if (this.musicEl) {
-        this.musicEl.pause();
-      }
-      this.musicPlaying = false;
+    if (urls.length === 0) {
       this.notifyMusicListeners();
       return;
     }
 
-    let resolvedHref = nextSrc;
-    try {
-      resolvedHref = new URL(nextSrc, window.location.href).href;
-    } catch {
-      // keep relative path
-    }
-    if (this.musicEl.src !== resolvedHref) {
-      this.musicEl.src = nextSrc;
-      this.musicEl.currentTime = 0;
-    }
-
-    if (autoStart && !this.userPausedMusic) {
-      this.playCurrentTrack(true);
-    } else {
-      this.notifyMusicListeners();
-    }
-  }
-
-  private playCurrentTrack(withFade: boolean): void {
-    if (!this.musicEl || this.disposed) return;
-    const nextSrc = this.getResolvedTrackUrl(this.currentTrackIndex);
-    if (!nextSrc) {
-      this.musicPlaying = false;
-      this.notifyMusicListeners();
-      return;
-    }
-    if (!this.musicEl.src) {
-      this.musicEl.src = nextSrc;
-    }
-    if (withFade) {
-      this.startFadeIn();
-    } else {
-      this.fadeScale = 1;
-      this.applyMusicVolume();
-    }
-    const playPromise = this.musicEl.play();
-    if (playPromise && typeof playPromise.then === 'function') {
-      playPromise
-        .then(() => {
-          if (this.disposed) return;
-          this.musicPlaying = true;
-          this.autoplayBlocked = false;
+    const howl = new Howl({
+      src: urls,
+      html5: true,
+      preload: true,
+      loop: false,
+      mute: this.muted,
+      volume: this.computeHtmlMusicVolume(),
+      onplay: () => {
+        if (this.disposed || this.activeHowl !== howl) return;
+        this.musicPlaying = true;
+        this.autoplayBlocked = false;
+        console.log(
+          '[NavalAudio] Playing music track:',
+          track.filename,
+          '| AudioContext state:',
+          this.ctx?.state ?? 'uninitialized',
+        );
+        if (!this.ctx || this.ctx.state === 'running') {
           this.removeAutoplayUnlockListeners();
-          this.notifyMusicListeners();
-        })
-        .catch((err: unknown) => {
-          if (this.disposed) return;
-          const errName =
-            typeof err === 'object' && err !== null && 'name' in err
-              ? String((err as { name?: unknown }).name)
-              : '';
-          if (errName === 'NotSupportedError' && !this.forceMp3Fallback) {
-            const track = MUSIC_TRACKS[this.currentTrackIndex];
-            const mp3 = resolvePlayableTrackFilename(track.filename, this.availableFiles, true);
-            if (mp3 && mp3.toLowerCase().endsWith('.mp3')) {
-              this.forceMp3Fallback = true;
-              this.loadAndStartTrack(this.currentTrackIndex, !this.userPausedMusic);
-              return;
-            }
+        }
+        this.notifyMusicListeners();
+      },
+      onpause: () => {
+        if (this.disposed || this.activeHowl !== howl) return;
+        this.musicPlaying = false;
+        this.notifyMusicListeners();
+      },
+      onstop: () => {
+        if (this.disposed || this.activeHowl !== howl) return;
+        this.musicPlaying = false;
+        this.notifyMusicListeners();
+      },
+      onend: () => {
+        if (this.disposed || this.activeHowl !== howl || this.userPausedMusic) return;
+        this.musicPlaying = false;
+        this.nextMusicTrack();
+      },
+      onloaderror: (_id, err) => {
+        console.error('[NavalAudio] Music load error:', track.filename, urls, err);
+        if (this.disposed || this.activeHowl !== howl) return;
+        this.musicPlaying = false;
+        this.notifyMusicListeners();
+      },
+      onplayerror: (_id, err) => {
+        console.warn('[NavalAudio] Music play blocked/error, waiting for gesture:', track.filename, err);
+        if (this.disposed || this.activeHowl !== howl) return;
+        this.autoplayBlocked = true;
+        this.musicPlaying = false;
+        this.attachAutoplayUnlockListeners();
+        this.notifyMusicListeners();
+        howl.once('unlock', () => {
+          if (!this.disposed && this.activeHowl === howl && !this.userPausedMusic && !howl.playing()) {
+            this.activeSoundId = howl.play(this.activeSoundId ?? undefined);
           }
-          this.musicPlaying = false;
-          this.autoplayBlocked = true;
-          this.attachAutoplayUnlockListeners();
-          this.notifyMusicListeners();
         });
-    } else {
-      this.musicPlaying = true;
-      this.removeAutoplayUnlockListeners();
-      this.notifyMusicListeners();
+      },
+    });
+
+    this.activeHowl = howl;
+    this.loadedTrackIndex = safeIdx;
+    this.notifyMusicListeners();
+
+    if (autoPlay && !this.userPausedMusic) {
+      this.activeSoundId = howl.play();
+    }
+  }
+
+  private resumeOrStartMusic(): void {
+    if (this.disposed || this.userPausedMusic || this.availableFiles.length === 0) return;
+
+    if (!this.activeHowl || this.loadedTrackIndex !== this.currentTrackIndex) {
+      this.loadTrack(this.currentTrackIndex, true);
+      return;
+    }
+
+    if (!this.activeHowl.playing()) {
+      this.applyMusicVolume();
+      this.activeSoundId = this.activeHowl.play(this.activeSoundId ?? undefined);
     }
   }
 
@@ -297,31 +323,51 @@ export class NavalAudioEngine {
   }
 
   public selectMusicTrack(index: number): void {
+    this.ensureAudioContext();
+    if (this.ctx) {
+      void this.resumeAudioContext('selectMusicTrack');
+    }
     this.userPausedMusic = false;
-    this.loadAndStartTrack(index, true);
+    this.autoplayBlocked = false;
+    this.loadTrack(index, true);
   }
 
   public nextMusicTrack(): void {
+    this.ensureAudioContext();
+    if (this.ctx) {
+      void this.resumeAudioContext('nextMusicTrack');
+    }
     this.userPausedMusic = false;
+    this.autoplayBlocked = false;
     const nextIdx = findNextCarouselIndex(this.currentTrackIndex, 1, this.availableFiles);
-    this.loadAndStartTrack(nextIdx, true);
+    this.loadTrack(nextIdx, true);
   }
 
   public prevMusicTrack(): void {
+    this.ensureAudioContext();
+    if (this.ctx) {
+      void this.resumeAudioContext('prevMusicTrack');
+    }
     this.userPausedMusic = false;
+    this.autoplayBlocked = false;
     const prevIdx = findNextCarouselIndex(this.currentTrackIndex, -1, this.availableFiles);
-    this.loadAndStartTrack(prevIdx, true);
+    this.loadTrack(prevIdx, true);
   }
 
   public toggleMusicPlay(): void {
+    this.ensureAudioContext();
+    if (this.ctx) {
+      void this.resumeAudioContext('toggleMusicPlay');
+    }
     if (this.musicPlaying) {
       this.userPausedMusic = true;
-      this.musicEl?.pause();
+      this.activeHowl?.pause();
       this.musicPlaying = false;
       this.notifyMusicListeners();
     } else {
       this.userPausedMusic = false;
-      this.playCurrentTrack(true);
+      this.autoplayBlocked = false;
+      this.resumeOrStartMusic();
     }
   }
 
@@ -332,23 +378,16 @@ export class NavalAudioEngine {
   }
 
   public unlock(): void {
-    if (typeof window === 'undefined' || this.disposed) return;
-    if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (!AudioCtx) return;
-      this.ctx = new AudioCtx();
-      this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : this.volumeLevel;
-      this.masterGain.connect(this.ctx.destination);
-
-      this.startSeaBed();
-    }
-    if (this.ctx && this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+    if (this.ensureAudioContext() && this.ctx) {
+      if (this.ctx.state === 'suspended') {
+        void this.resumeAudioContext('unlock');
+      } else {
+        console.log('[NavalAudio] AudioContext state (unlock):', this.ctx.state);
+      }
     }
     if (!this.musicPlaying && !this.userPausedMusic && this.availableFiles.length > 0) {
       this.autoplayBlocked = false;
-      this.playCurrentTrack(true);
+      this.resumeOrStartMusic();
     }
   }
 
@@ -359,7 +398,7 @@ export class NavalAudioEngine {
     }
     this.applyMusicVolume();
     if (!muted && !this.musicPlaying && !this.userPausedMusic && this.availableFiles.length > 0) {
-      this.playCurrentTrack(true);
+      this.unlock();
     }
   }
 
@@ -645,7 +684,10 @@ export class NavalAudioEngine {
   }
 
   public playGramophoneClick(): void {
-    this.unlock();
+    this.ensureAudioContext();
+    if (this.ctx?.state === 'suspended') {
+      void this.ctx.resume();
+    }
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;
     const brass = this.ctx.createOscillator();
@@ -1022,22 +1064,15 @@ export class NavalAudioEngine {
 
   public dispose(): void {
     this.disposed = true;
+    this.unloadActiveHowl();
     this.removeAutoplayUnlockListeners();
-    if (this.fadeTimer !== null) {
-      window.clearInterval(this.fadeTimer);
-      this.fadeTimer = null;
-    }
-    if (this.musicEl) {
-      this.musicEl.pause();
-      this.musicEl.removeEventListener('ended', this.handleTrackEnded);
-      this.musicEl.removeEventListener('error', this.handleTrackError);
-      this.musicEl.src = '';
-      this.musicEl = null;
-    }
     this.musicListeners.clear();
     if (this.ctx) {
       void this.ctx.close();
       this.ctx = null;
+      this.masterGain = null;
+      this.seaGain = null;
+      this.seaFilter = null;
     }
   }
 }

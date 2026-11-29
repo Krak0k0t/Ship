@@ -2,16 +2,21 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   CloudLightning,
   Compass,
+  Disc3,
   Flame,
   HeartHandshake,
   HeartPulse,
   Home,
+  ListMusic,
   Map as MapIcon,
   MapPin,
   Maximize2,
   Minimize2,
   Pause,
+  Play,
   RotateCcw,
+  SkipBack,
+  SkipForward,
   Skull,
   Sliders,
   SlidersHorizontal,
@@ -26,6 +31,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import type { MusicCarouselState, MusicTrackSpec } from '../game/musicCatalog';
 import { MAX_ACTIVE_OFFICERS, WEATHER_SPECS } from '../game/campaign';
 import { computeContractModifiers } from '../game/contracts';
 import { MINE_COOLDOWN_SEC, type AmmoType, type PointOfSail } from '../game/sailingPhysics';
@@ -92,6 +98,15 @@ interface GameHudProps {
   onReset: () => void;
   onReturnMenu: () => void;
   onPause: () => void;
+  musicState?: MusicCarouselState;
+  tracks?: readonly MusicTrackSpec[];
+  onSelectTrack?: (index: number) => void;
+  onNextTrack?: () => void;
+  onPrevTrack?: () => void;
+  onToggleMusicPlay?: () => void;
+  onChangeMusicVolume?: (vol: number) => void;
+  onSliderRustle?: () => void;
+  onGramophoneClick?: () => void;
 }
 
 export const GameHud: React.FC<GameHudProps> = ({
@@ -128,6 +143,15 @@ export const GameHud: React.FC<GameHudProps> = ({
   onReset,
   onReturnMenu,
   onPause,
+  musicState,
+  tracks,
+  onSelectTrack,
+  onNextTrack,
+  onPrevTrack,
+  onToggleMusicPlay,
+  onChangeMusicVolume,
+  onSliderRustle,
+  onGramophoneClick,
 }) => {
   const t = TRANSLATIONS[language];
   const et = getExtraT(language);
@@ -327,6 +351,29 @@ export const GameHud: React.FC<GameHudProps> = ({
   const streakPct = Math.max(0, Math.min(100, (hud.comboTimer / STREAK_WINDOW_SEC) * 100));
   const moraleRounded = Math.round(hud.morale);
   const [minimapLegendOpen, setMinimapLegendOpen] = useState(false);
+  const [gramophoneOpen, setGramophoneOpen] = useState(false);
+  const [playlistOpen, setPlaylistOpen] = useState(false);
+  const gramophoneWrapRef = useRef<HTMLDivElement | null>(null);
+  const gramophoneDrawerRef = useRef<HTMLDivElement | null>(null);
+  const activeTrack =
+    musicState && tracks && tracks.length > 0
+      ? tracks[musicState.currentIndex] ?? tracks[0]
+      : null;
+
+  useEffect(() => {
+    if (!gramophoneOpen) return;
+    const handleOutsidePointer = (e: PointerEvent) => {
+      const target = e.target;
+      if (!(target instanceof Node)) return;
+      const inBtn = gramophoneWrapRef.current?.contains(target) ?? false;
+      const inDrawer = gramophoneDrawerRef.current?.contains(target) ?? false;
+      if (!inBtn && !inDrawer) {
+        setGramophoneOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', handleOutsidePointer);
+    return () => window.removeEventListener('pointerdown', handleOutsidePointer);
+  }, [gramophoneOpen]);
 
   const cornerScale = isMobile ? Math.min(1.04, Math.max(0.9, uiScaleFactor)) : uiScaleFactor;
 
@@ -877,6 +924,36 @@ export const GameHud: React.FC<GameHudProps> = ({
               <Sliders className="h-3.5 w-3.5 xl:h-4 xl:w-4" />
             </button>
 
+            {musicState && activeTrack && tracks && (
+              <div ref={gramophoneWrapRef} className="relative flex items-center">
+                <button
+                  type="button"
+                  tabIndex={-1}
+                  data-testid="hud-soundtrack-btn"
+                  data-gramophone-btn="true"
+                  aria-label={et.gramophoneLabel}
+                  aria-expanded={gramophoneOpen}
+                  title={et.gramophoneLabel}
+                  onClick={() => {
+                    onGramophoneClick?.();
+                    setGramophoneOpen((v) => !v);
+                  }}
+                  className={`btn-premium cursor-pointer rounded-lg p-1 hover:bg-[#17224B]/80 xl:p-1.5 ${
+                    gramophoneOpen || musicState.playing
+                      ? 'text-[#FFB84D] hover:text-[#FFE082]'
+                      : 'text-[#D8D0C2] hover:text-white'
+                  }`}
+                >
+                  <Disc3
+                    data-testid="hud-gramophone-disc"
+                    className={`h-3.5 w-3.5 xl:h-4 xl:w-4 ${
+                      musicState.playing && !reduceEffects ? 'animate-gramophone-spin' : ''
+                    }`}
+                  />
+                </button>
+              </div>
+            )}
+
             <button
               type="button"
               tabIndex={-1}
@@ -929,6 +1006,163 @@ export const GameHud: React.FC<GameHudProps> = ({
           </div>
         </div>
       </div>
+
+      {gramophoneOpen && musicState && activeTrack && tracks && (
+        <div
+          ref={gramophoneDrawerRef}
+          data-testid="hud-soundtrack-drawer"
+          className="pointer-events-auto glass-obsidian-strong animate-panel-in fixed top-14 right-2 z-50 flex w-[274px] max-w-[calc(100vw-1rem)] flex-col gap-1.5 rounded-2xl border border-[#F4C97A]/35 px-3 py-2.5 shadow-[0_14px_34px_rgba(2,5,16,0.88)] backdrop-blur-md sm:top-13 sm:right-3 sm:w-[292px]"
+        >
+          <div className="flex items-center justify-between gap-2 text-[10px] font-bold tracking-[0.08em] text-[#F4C97A]/85 uppercase">
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+              <Disc3
+                className={`h-3.5 w-3.5 shrink-0 text-[#FFB84D] ${
+                  musicState.playing && !reduceEffects ? 'animate-gramophone-spin' : ''
+                }`}
+              />
+              {et.gramophoneLabel}
+            </span>
+            <span className="font-mono-num whitespace-nowrap text-[#D6D0C4]/80">
+              {musicState.currentIndex + 1}/{tracks.length}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <p
+              data-testid="hud-soundtrack-current-title"
+              className="min-w-0 flex-1 truncate text-xs font-extrabold text-[#FFF7E6]"
+            >
+              {et[activeTrack.titleKey] ?? activeTrack.defaultTitle}
+            </p>
+
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="hud-soundtrack-prev-btn"
+                data-gramophone-btn="true"
+                aria-label={et.musicPrevTrack}
+                onClick={() => {
+                  onGramophoneClick?.();
+                  onPrevTrack?.();
+                }}
+                className="cursor-pointer rounded-lg p-1 text-[#E5DEC9] transition-all hover:scale-105 hover:bg-white/10 hover:text-[#FFF7E6]"
+              >
+                <SkipBack className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="hud-soundtrack-play-btn"
+                data-gramophone-btn="true"
+                aria-label={musicState.playing ? et.musicPause : et.musicPlay}
+                onClick={() => {
+                  onGramophoneClick?.();
+                  onToggleMusicPlay?.();
+                }}
+                className="cursor-pointer rounded-lg border border-[#F4C97A]/40 bg-[#1B1626]/80 p-1 text-[#FFE082] transition-all hover:scale-105 hover:border-[#FFB84D] hover:text-white"
+              >
+                {musicState.playing ? (
+                  <Pause className="h-3.5 w-3.5" />
+                ) : (
+                  <Play className="h-3.5 w-3.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="hud-soundtrack-next-btn"
+                data-gramophone-btn="true"
+                aria-label={et.musicNextTrack}
+                onClick={() => {
+                  onGramophoneClick?.();
+                  onNextTrack?.();
+                }}
+                className="cursor-pointer rounded-lg p-1 text-[#E5DEC9] transition-all hover:scale-105 hover:bg-white/10 hover:text-[#FFF7E6]"
+              >
+                <SkipForward className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                tabIndex={-1}
+                data-testid="hud-soundtrack-playlist-toggle"
+                data-gramophone-btn="true"
+                aria-label={et.musicListToggle}
+                aria-expanded={playlistOpen}
+                onClick={() => {
+                  onGramophoneClick?.();
+                  setPlaylistOpen((v) => !v);
+                }}
+                className={`cursor-pointer rounded-lg p-1 transition-all hover:scale-105 ${
+                  playlistOpen
+                    ? 'bg-[#12253E] text-[#8CE2FF]'
+                    : 'text-[#D2CCC0] hover:bg-white/10 hover:text-white'
+                }`}
+              >
+                <ListMusic className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2 text-[10px] font-bold text-[#D6D0C4]">
+            <Volume2 className="h-3 w-3 shrink-0 text-[#F4C97A]" />
+            <input
+              type="range"
+              data-testid="hud-soundtrack-volume-slider"
+              aria-label={et.musicVolLabel}
+              min={0}
+              max={100}
+              value={Math.round(musicState.musicVolume * 100)}
+              onChange={(e) => {
+                onChangeMusicVolume?.(Number(e.target.value) / 100);
+                onSliderRustle?.();
+              }}
+              className="wax-slider w-full cursor-pointer"
+            />
+            <span className="font-mono-num w-7 text-right text-[#FFE082]">
+              {Math.round(musicState.musicVolume * 100)}%
+            </span>
+          </label>
+
+          {playlistOpen && (
+            <div
+              data-testid="hud-soundtrack-playlist-drawer"
+              className="mt-1 flex max-h-44 flex-col gap-1 overflow-y-auto rounded-xl border border-[#F4C97A]/25 bg-[#080D20]/92 p-1.5"
+            >
+              {tracks.map((tr, idx) => {
+                const selected = idx === musicState.currentIndex;
+                return (
+                  <button
+                    key={tr.id}
+                    type="button"
+                    tabIndex={-1}
+                    data-testid={`hud-soundtrack-item-${tr.id}`}
+                    data-gramophone-btn="true"
+                    onClick={() => {
+                      onGramophoneClick?.();
+                      onSelectTrack?.(idx);
+                    }}
+                    className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-2 py-1 text-left transition ${
+                      selected
+                        ? 'border-[#F4C97A]/60 bg-[#1B172C] text-[#FFF7E6]'
+                        : 'border-white/5 bg-[#0D132B]/70 text-[#D0CABF] hover:border-white/20 hover:text-white'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-[11px] font-bold leading-tight">
+                        {idx + 1}. {et[tr.titleKey] ?? tr.defaultTitle}
+                      </p>
+                      <p className="truncate text-[9px] text-[#8CE2FF]/80 leading-tight">
+                        {et[tr.situationKey] ?? tr.defaultSituation}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Centered Sliding Compass Tape (xl+) & Optional Flagship Galleon Boss HP Banner */}
       <div className="pointer-events-none mx-auto flex w-full max-w-xs flex-col items-center gap-1.5 xl:max-w-sm">

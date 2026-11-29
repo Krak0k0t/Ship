@@ -337,13 +337,38 @@ export function App() {
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
+  const tryLockLandscapeOrientation = useCallback(() => {
+    if (typeof screen === 'undefined') return;
+    try {
+      const orientation = screen.orientation as
+        | (ScreenOrientation & { lock?: (orientation: string) => Promise<void> })
+        | undefined;
+      if (orientation && typeof orientation.lock === 'function') {
+        void orientation.lock('landscape').catch((err: unknown) => {
+          console.warn('[Orientation] screen.orientation.lock("landscape") skipped:', err);
+        });
+      }
+    } catch (err) {
+      console.warn('[Orientation] screen.orientation.lock("landscape") unsupported:', err);
+    }
+  }, []);
+
   const handleToggleFullscreen = useCallback(() => {
     if (!document.fullscreenElement) {
-      void document.documentElement.requestFullscreen?.().catch(() => undefined);
+      const fsPromise = document.documentElement.requestFullscreen?.();
+      if (fsPromise) {
+        void fsPromise
+          .then(() => {
+            if (isMobileRef.current) {
+              tryLockLandscapeOrientation();
+            }
+          })
+          .catch(() => undefined);
+      }
     } else {
       void document.exitFullscreen?.().catch(() => undefined);
     }
-  }, []);
+  }, [tryLockLandscapeOrientation]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -934,6 +959,7 @@ export function App() {
           onChangeMusicVolume={(vol) => sceneRef.current?.setMusicVolume(vol)}
           onSliderRustle={() => sceneRef.current?.playSliderRustle()}
           onGramophoneClick={() => sceneRef.current?.playGramophoneClick()}
+          onUnlockAudio={() => sceneRef.current?.unlockAudio()}
           onContinue={launchSelectedVoyage}
           onStartNewGame={launchSelectedVoyage}
         />
@@ -980,6 +1006,15 @@ export function App() {
           onReset={handleReset}
           onReturnMenu={handleReturnMenu}
           onPause={() => sceneRef.current?.setMode('paused')}
+          musicState={musicState}
+          tracks={MUSIC_TRACKS}
+          onSelectTrack={(idx) => sceneRef.current?.selectMusicTrack(idx)}
+          onNextTrack={() => sceneRef.current?.nextMusicTrack()}
+          onPrevTrack={() => sceneRef.current?.prevMusicTrack()}
+          onToggleMusicPlay={() => sceneRef.current?.toggleMusicPlay()}
+          onChangeMusicVolume={(vol) => sceneRef.current?.setMusicVolume(vol)}
+          onSliderRustle={() => sceneRef.current?.playSliderRustle()}
+          onGramophoneClick={() => sceneRef.current?.playGramophoneClick()}
         />
       )}
 

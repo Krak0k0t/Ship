@@ -33,7 +33,7 @@ export const DEFAULT_SUBDUED_MUSIC_VOLUME = 0.28;
 export const MUSIC_TRACKS: MusicTrackSpec[] = [
   {
     id: 'scarletDrums',
-    filename: 'Drums of the Scarlet Witch.ogg',
+    filename: 'drums_of_the_scarlet_witch.ogg',
     titleKey: 'trackScarletTitle',
     situationKey: 'trackScarletSit',
     defaultTitle: 'Scarlet Witch’s War Drums',
@@ -42,7 +42,7 @@ export const MUSIC_TRACKS: MusicTrackSpec[] = [
   },
   {
     id: 'krigIHavet',
-    filename: 'Krig i havet.ogg',
+    filename: 'krig_i_havet.ogg',
     titleKey: 'trackKrigTitle',
     situationKey: 'trackKrigSit',
     defaultTitle: 'Tempest of the Northern Sea',
@@ -51,7 +51,7 @@ export const MUSIC_TRACKS: MusicTrackSpec[] = [
   },
   {
     id: 'leviathan',
-    filename: 'Leviathan.ogg',
+    filename: 'leviathan.ogg',
     titleKey: 'trackLeviathanTitle',
     situationKey: 'trackLeviathanSit',
     defaultTitle: 'Awakening of the Leviathan',
@@ -60,7 +60,7 @@ export const MUSIC_TRACKS: MusicTrackSpec[] = [
   },
   {
     id: 'varAraVarPlikt',
-    filename: 'Vår ära vår plikt .ogg',
+    filename: 'var_ara_var_plikt.ogg',
     titleKey: 'trackHonorTitle',
     situationKey: 'trackHonorSit',
     defaultTitle: 'Our Honor, Our Duty',
@@ -69,7 +69,7 @@ export const MUSIC_TRACKS: MusicTrackSpec[] = [
   },
   {
     id: 'aquaticAssault',
-    filename: 'Aquatic Assault Theme.ogg',
+    filename: 'aquatic_assault_theme.ogg',
     titleKey: 'trackAquaticTitle',
     situationKey: 'trackAquaticSit',
     defaultTitle: 'Stormbreaker Assault',
@@ -78,7 +78,7 @@ export const MUSIC_TRACKS: MusicTrackSpec[] = [
   },
   {
     id: 'battleAtGates',
-    filename: 'Battle at the Gates.ogg',
+    filename: 'battle_at_the_gates.ogg',
     titleKey: 'trackGatesTitle',
     situationKey: 'trackGatesSit',
     defaultTitle: 'Siege at the Sea Gates',
@@ -118,8 +118,17 @@ export function buildTrackAudioUrl(filename: string): string {
   return `${normalizedBase}music/${encodeURIComponent(filename)}`;
 }
 
+declare const __AVAILABLE_MUSIC_FILES__: string[] | undefined;
+
 export function getInstalledMusicFiles(override?: readonly string[]): string[] {
   if (override) return [...override];
+  try {
+    if (typeof __AVAILABLE_MUSIC_FILES__ !== 'undefined' && Array.isArray(__AVAILABLE_MUSIC_FILES__)) {
+      return __AVAILABLE_MUSIC_FILES__.filter((x): x is string => typeof x === 'string');
+    }
+  } catch {
+    // Fallback for unit-test runtimes where Vite `define` does not run
+  }
   const g = globalThis as { __AVAILABLE_MUSIC_FILES__?: unknown };
   if (Array.isArray(g.__AVAILABLE_MUSIC_FILES__)) {
     return g.__AVAILABLE_MUSIC_FILES__.filter((x): x is string => typeof x === 'string');
@@ -147,6 +156,25 @@ export function resolvePlayableTrackFilename(
   if (hasOgg) return trackFilename;
   if (hasMp3) return mp3Filename;
   return null;
+}
+
+export function resolvePlayableTrackUrls(
+  trackFilename: string,
+  availableFiles: readonly string[],
+  preferMp3: boolean = false,
+): string[] {
+  const mp3Filename = getMp3CompanionFilename(trackFilename);
+  const hasOgg = availableFiles.includes(trackFilename);
+  const hasMp3 = availableFiles.includes(mp3Filename);
+  const ordered: string[] = [];
+  if (preferMp3) {
+    if (hasMp3) ordered.push(mp3Filename);
+    if (hasOgg) ordered.push(trackFilename);
+  } else {
+    if (hasOgg) ordered.push(trackFilename);
+    if (hasMp3) ordered.push(mp3Filename);
+  }
+  return ordered.map((f) => buildTrackAudioUrl(f));
 }
 
 export function isTrackAvailable(
