@@ -146,6 +146,30 @@ export interface OfficerBarkSelection {
   textKey: OfficerBarkKey;
 }
 
+export type ActStoryPhase = 'opening' | 'phase2';
+
+export type ActStoryDirectiveKey =
+  | 'storyAct1Opening'
+  | 'storyAct2Opening'
+  | 'storyAct3Opening'
+  | 'storyAct1Phase2'
+  | 'storyAct2Phase2'
+  | 'storyAct3Phase2';
+
+export function getActStoryDirectiveKey(
+  actId: ActId,
+  phase: ActStoryPhase,
+): ActStoryDirectiveKey {
+  if (phase === 'opening') {
+    if (actId === 1) return 'storyAct1Opening';
+    if (actId === 2) return 'storyAct2Opening';
+    return 'storyAct3Opening';
+  }
+  if (actId === 1) return 'storyAct1Phase2';
+  if (actId === 2) return 'storyAct2Phase2';
+  return 'storyAct3Phase2';
+}
+
 export function pickOfficerBark(
   activeOfficers: readonly OfficerId[],
   event: OfficerBarkEvent,

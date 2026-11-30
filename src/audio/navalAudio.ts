@@ -32,6 +32,7 @@ export class NavalAudioEngine {
   private musicPlaying = false;
   private userPausedMusic = false;
   private autoplayBlocked = false;
+  private playPendingSince = 0;
   private forceMp3Fallback = false;
   private oggSupportedCache: boolean | null = null;
   private disposed = false;
@@ -70,6 +71,7 @@ export class NavalAudioEngine {
   private initMusicCarousel(): void {
     if (typeof window === 'undefined') return;
     Howler.autoUnlock = true;
+    Howler.html5PoolSize = 20;
     if (!this.supportsOggAudio()) {
       this.forceMp3Fallback = true;
     }
@@ -80,8 +82,9 @@ export class NavalAudioEngine {
 
     this.attachAutoplayUnlockListeners();
     if (this.availableFiles.length > 0) {
-      // Preload first track cleanly via HTML5 streaming; playback starts on first gesture (or immediately if allowed)
-      this.loadTrack(this.currentTrackIndex, false);
+      // Attempt immediate playback (works in itch.io/desktop embeds with activation); if blocked,
+      // onplayerror cleans up gracefully and the very first click/tap/keypress starts playback.
+      this.loadTrack(this.currentTrackIndex, true);
     }
   }
 
@@ -138,16 +141,23 @@ export class NavalAudioEngine {
         ),
       );
 
+      if (Howler.ctx && Howler.ctx.state === 'suspended') {
+        void Howler.ctx.resume().catch(() => {});
+      }
+
       if (this.ensureAudioContext() && this.ctx) {
         if (this.ctx.state === 'suspended') {
           void this.resumeAudioContext(`gesture:${ev.type}`);
-        } else {
-          console.log(`[NavalAudio] AudioContext state (gesture:${ev.type}):`, this.ctx.state);
         }
       }
 
-      // Synchronously unlock & play HTML5 Howl inside the active user gesture
+      // Only trigger HTML5 audio.play() inside universally trusted W3C activation events
+      // (click, touchend, keydown) so pointerdown/pointerup never fail and stall Howl.playing().
+      const isActivationEvent =
+        ev.type === 'click' || ev.type === 'touchend' || ev.type === 'keydown';
+
       if (
+        isActivationEvent &&
         !isTransportBtn &&
         !this.musicPlaying &&
         !this.userPausedMusic &&
@@ -158,7 +168,6 @@ export class NavalAudioEngine {
       }
     };
     this.boundGestureUnlock = onGesture;
-    window.addEventListener('pointerdown', onGesture, { capture: true, passive: true });
     window.addEventListener('click', onGesture, { capture: true, passive: true });
     window.addEventListener('touchend', onGesture, { capture: true, passive: true });
     window.addEventListener('keydown', onGesture, { capture: true, passive: true });
@@ -166,7 +175,6 @@ export class NavalAudioEngine {
 
   private removeAutoplayUnlockListeners(): void {
     if (!this.gestureAttached || !this.boundGestureUnlock || typeof window === 'undefined') return;
-    window.removeEventListener('pointerdown', this.boundGestureUnlock, { capture: true });
     window.removeEventListener('click', this.boundGestureUnlock, { capture: true });
     window.removeEventListener('touchend', this.boundGestureUnlock, { capture: true });
     window.removeEventListener('keydown', this.boundGestureUnlock, { capture: true });
@@ -227,6 +235,7 @@ export class NavalAudioEngine {
       onplay: () => {
         if (this.disposed || this.activeHowl !== howl) return;
         this.musicPlaying = true;
+        this.playPendingSince = 0;
         this.autoplayBlocked = false;
         console.log(
           '[NavalAudio] Playing music track:',
@@ -234,7 +243,7 @@ export class NavalAudioEngine {
           '| AudioContext state:',
           this.ctx?.state ?? 'uninitialized',
         );
-        if (!this.ctx || this.ctx.state === 'running') {
+        if (this.musicPlaying && (!this.ctx || this.ctx.state === 'running')) {
           this.removeAutoplayUnlockListeners();
         }
         this.notifyMusicListeners();
@@ -242,36 +251,42 @@ export class NavalAudioEngine {
       onpause: () => {
         if (this.disposed || this.activeHowl !== howl) return;
         this.musicPlaying = false;
+        this.playPendingSince = 0;
         this.notifyMusicListeners();
       },
       onstop: () => {
         if (this.disposed || this.activeHowl !== howl) return;
         this.musicPlaying = false;
+        this.playPendingSince = 0;
         this.notifyMusicListeners();
       },
       onend: () => {
         if (this.disposed || this.activeHowl !== howl || this.userPausedMusic) return;
         this.musicPlaying = false;
+        this.playPendingSince = 0;
         this.nextMusicTrack();
       },
       onloaderror: (_id, err) => {
         console.error('[NavalAudio] Music load error:', track.filename, urls, err);
         if (this.disposed || this.activeHowl !== howl) return;
         this.musicPlaying = false;
+        this.playPendingSince = 0;
         this.notifyMusicListeners();
       },
       onplayerror: (_id, err) => {
         console.warn('[NavalAudio] Music play blocked/error, waiting for gesture:', track.filename, err);
         if (this.disposed || this.activeHowl !== howl) return;
+        try {
+          howl.stop();
+        } catch {
+          // ignore
+        }
+        this.activeSoundId = null;
         this.autoplayBlocked = true;
         this.musicPlaying = false;
+        this.playPendingSince = 0;
         this.attachAutoplayUnlockListeners();
         this.notifyMusicListeners();
-        howl.once('unlock', () => {
-          if (!this.disposed && this.activeHowl === howl && !this.userPausedMusic && !howl.playing()) {
-            this.activeSoundId = howl.play(this.activeSoundId ?? undefined);
-          }
-        });
       },
     });
 
@@ -280,6 +295,7 @@ export class NavalAudioEngine {
     this.notifyMusicListeners();
 
     if (autoPlay && !this.userPausedMusic) {
+      this.playPendingSince = typeof performance !== 'undefined' ? performance.now() : Date.now();
       this.activeSoundId = howl.play();
     }
   }
@@ -292,8 +308,20 @@ export class NavalAudioEngine {
       return;
     }
 
-    if (!this.activeHowl.playing()) {
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const pendingTimedOut = this.playPendingSince > 0 && nowMs - this.playPendingSince > 400;
+
+    if (!this.musicPlaying && (this.autoplayBlocked || !this.activeHowl.playing() || pendingTimedOut)) {
+      if (this.activeHowl.playing() && !this.musicPlaying) {
+        try {
+          this.activeHowl.stop();
+        } catch {
+          // ignore
+        }
+        this.activeSoundId = null;
+      }
       this.applyMusicVolume();
+      this.playPendingSince = nowMs;
       this.activeSoundId = this.activeHowl.play(this.activeSoundId ?? undefined);
     }
   }
@@ -378,6 +406,9 @@ export class NavalAudioEngine {
   }
 
   public unlock(): void {
+    if (Howler.ctx && Howler.ctx.state === 'suspended') {
+      void Howler.ctx.resume().catch(() => {});
+    }
     if (this.ensureAudioContext() && this.ctx) {
       if (this.ctx.state === 'suspended') {
         void this.resumeAudioContext('unlock');

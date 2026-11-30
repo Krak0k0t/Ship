@@ -17,13 +17,14 @@ import {
 } from './engravingTextures';
 
 import { SHIP_CREST_SPECS, type ShipCrestId } from '../game/contracts';
-import type { EnemyArchetype } from '../game/campaign';
+import type { ActId, EnemyArchetype } from '../game/campaign';
 import {
   SHIP_CLASS_SPECS,
   type FigureheadId,
   type HullModuleId,
   type ShipClassId,
 } from '../game/shipClasses';
+import { buildMerchantCrew, buildShipCrew, type BuiltShipCrew } from './crewCharacterBuilder';
 
 export interface BuiltShip {
   root: THREE.Group;
@@ -52,8 +53,9 @@ export interface BuiltShip {
   setHitFlash?: (amount: number) => void;
   setTelegraphFlash?: (amount: number) => void;
   setHullDamageRatio?: (ratio: number) => void;
+  triggerBroadsideRecoil?: (side: 'port' | 'starboard' | 'both') => void;
   setAbilityVfx: (opts: { smokeActive: boolean; stormWakeActive: boolean }) => void;
-  updateAnimation: (time: number, squashY: number, speed: number, camDist?: number) => void;
+  updateAnimation: (time: number, squashY: number, speed: number, camDist?: number, dt?: number) => void;
 }
 
 function addInkEdges(mesh: THREE.Mesh, thresholdAngle = 28, color = 0x0b0f1d, opacity = 0.42): void {
@@ -222,6 +224,83 @@ function createCooperedBarrelGeometry(radius = 0.88, height = 1.95): THREE.Buffe
   return new THREE.LatheGeometry(pts, 14);
 }
 
+let cachedSculptedHullGeo: THREE.BufferGeometry | null = null;
+function getSharedSculptedHullGeometry(): THREE.BufferGeometry {
+  if (!cachedSculptedHullGeo) cachedSculptedHullGeo = createSculptedHullGeometry();
+  return cachedSculptedHullGeo;
+}
+
+let cachedDeckPlateGeo: THREE.BufferGeometry | null = null;
+function getSharedDeckPlateGeometry(): THREE.BufferGeometry {
+  if (!cachedDeckPlateGeo) cachedDeckPlateGeo = createHullDeckPlateGeometry();
+  return cachedDeckPlateGeo;
+}
+
+interface SharedShipFittingGeos {
+  stanchion: THREE.BoxGeometry;
+  baluster: THREE.CylinderGeometry;
+  carriage: THREE.BoxGeometry;
+  lid: THREE.BoxGeometry;
+  cascabel: THREE.SphereGeometry;
+  breechBand: THREE.TorusGeometry;
+  trunnion: THREE.CylinderGeometry;
+  breechingLoop: THREE.TorusGeometry;
+  truck: THREE.CylinderGeometry;
+  barrel: THREE.CylinderGeometry;
+  muzzleRing: THREE.TorusGeometry;
+  shotBall: THREE.SphereGeometry;
+  grateSlat: THREE.BoxGeometry;
+  qStep: THREE.BoxGeometry;
+  fStep: THREE.BoxGeometry;
+  ropeCoil: THREE.TorusGeometry;
+  helmStand: THREE.BoxGeometry;
+  wheelRim: THREE.TorusGeometry;
+  wheelSpoke: THREE.CylinderGeometry;
+  binnacleBody: THREE.CylinderGeometry;
+  binnacleGlass: THREE.SphereGeometry;
+  mastBand: THREE.CylinderGeometry;
+  crowsNest: THREE.CylinderGeometry;
+  nestRail: THREE.TorusGeometry;
+  yard: THREE.CylinderGeometry;
+  yardCap: THREE.SphereGeometry;
+  bowSpray: THREE.ConeGeometry;
+}
+
+let cachedShipFittingGeos: SharedShipFittingGeos | null = null;
+function getSharedShipFittingGeos(): SharedShipFittingGeos {
+  if (cachedShipFittingGeos) return cachedShipFittingGeos;
+  cachedShipFittingGeos = {
+    stanchion: new THREE.BoxGeometry(0.1, 0.3, 0.14),
+    baluster: new THREE.CylinderGeometry(0.032, 0.04, 0.28, 6),
+    carriage: new THREE.BoxGeometry(0.52, 0.2, 0.36),
+    lid: new THREE.BoxGeometry(0.26, 0.04, 0.36),
+    cascabel: new THREE.SphereGeometry(0.068, 6, 6),
+    breechBand: new THREE.TorusGeometry(0.112, 0.022, 6, 10),
+    trunnion: new THREE.CylinderGeometry(0.028, 0.028, 0.38, 6),
+    breechingLoop: new THREE.TorusGeometry(0.11, 0.016, 5, 8, Math.PI),
+    truck: new THREE.CylinderGeometry(0.06, 0.06, 0.06, 8),
+    barrel: new THREE.CylinderGeometry(0.075, 0.115, 0.96, 10),
+    muzzleRing: new THREE.TorusGeometry(0.085, 0.02, 6, 10),
+    shotBall: new THREE.SphereGeometry(0.06, 6, 6),
+    grateSlat: new THREE.BoxGeometry(0.82, 0.03, 0.05),
+    qStep: new THREE.BoxGeometry(0.28, 0.05, 0.14),
+    fStep: new THREE.BoxGeometry(0.24, 0.045, 0.12),
+    ropeCoil: new THREE.TorusGeometry(0.24, 0.06, 6, 14),
+    helmStand: new THREE.BoxGeometry(0.24, 0.55, 0.24),
+    wheelRim: new THREE.TorusGeometry(0.36, 0.045, 8, 18),
+    wheelSpoke: new THREE.CylinderGeometry(0.02, 0.02, 0.86, 6),
+    binnacleBody: new THREE.CylinderGeometry(0.11, 0.13, 0.34, 8),
+    binnacleGlass: new THREE.SphereGeometry(0.085, 8, 6),
+    mastBand: new THREE.CylinderGeometry(0.145, 0.145, 0.14, 10),
+    crowsNest: new THREE.CylinderGeometry(0.48, 0.34, 0.36, 10),
+    nestRail: new THREE.TorusGeometry(0.46, 0.035, 6, 12),
+    yard: new THREE.CylinderGeometry(0.065, 0.085, 4.85, 8),
+    yardCap: new THREE.SphereGeometry(0.085, 8, 6),
+    bowSpray: new THREE.ConeGeometry(0.22, 1.35, 7),
+  };
+  return cachedShipFittingGeos;
+}
+
 function enableShadows(obj: THREE.Object3D, cast = true, receive = true): void {
   obj.traverse((child) => {
     if ((child as THREE.Mesh).isMesh) {
@@ -256,6 +335,9 @@ export function buildCorsairShip(
     isBoss?: boolean;
     scale?: number;
     archetype?: EnemyArchetype;
+    actId?: ActId;
+    crestId?: ShipCrestId;
+    isConvoyEscort?: boolean;
     shipClass?: ShipClassId;
     figurehead?: FigureheadId;
     hullModule?: HullModuleId;
@@ -265,6 +347,8 @@ export function buildCorsairShip(
   const archetype: EnemyArchetype = options.archetype ?? (isBoss ? 'boss' : 'brig');
   const isEnemy = options.isEnemy ?? isBoss;
   const isWraith = archetype === 'wraith';
+  const actId: ActId = options.actId ?? 1;
+  const isConvoyEscort = Boolean(options.isConvoyEscort);
   let activeShipClass: ShipClassId = options.shipClass ?? 'sloop';
   let activeHullModule: HullModuleId = options.hullModule ?? 'standard';
   let scale =
@@ -288,10 +372,21 @@ export function buildCorsairShip(
   shadowDisc.position.y = 0.08;
   root.add(shadowDisc);
 
-  const hullColor = isWraith ? '#2e4e6e' : isEnemy ? '#734232' : '#94523A';
+  const hullColor = isWraith
+    ? '#2e4e6e'
+    : isBoss
+      ? actId === 3
+        ? '#1c243a'
+        : actId === 2
+          ? '#3b2421'
+          : '#5c2020'
+      : isEnemy
+        ? '#734232'
+        : '#94523A';
   const oakTex = createEngravedOakTexture(hullColor);
   const oakDetail = createOakDetailMaps();
   const metalRoughness = createBrushedMetalRoughnessMap();
+  const fittingGeos = getSharedShipFittingGeos();
 
   const hullMat = new THREE.MeshPhysicalMaterial({
     map: oakTex,
@@ -363,7 +458,9 @@ export function buildCorsairShip(
     roughness: 0.24,
   });
 
-  // Camera-distance LOD group for close-up rigging, belfry, boats, balusters & deadeyes
+  // Camera-distance 3-tier LOD groups: mid (<96m) & fine (<46m)
+  const midDetailGroup = new THREE.Group();
+  visualBody.add(midDetailGroup);
   const fineDetailGroup = new THREE.Group();
   visualBody.add(fineDetailGroup);
 
@@ -387,14 +484,29 @@ export function buildCorsairShip(
   pennantPivot.position.set(0, !isEnemy ? 9.02 : 7.62, !isEnemy ? -0.35 : 0.35);
   rigPivot.add(pennantPivot);
 
-  // 1. Sculpted Tapered Hull + Planked Main Deck + Keel + Rudder
-  const hull = new THREE.Mesh(createSculptedHullGeometry(), hullMat);
+  // Articulated 3D Hero Captain & Crew / Enemy Admiral & Crew
+  const shipCrew: BuiltShipCrew = buildShipCrew({
+    isEnemy,
+    isBoss,
+    archetype,
+    shipClass: activeShipClass,
+    actId,
+    isConvoyEscort,
+  });
+  if (options.crestId && !isEnemy && !isConvoyEscort) {
+    shipCrew.setCrestStyle(options.crestId);
+  }
+  visualBody.add(shipCrew.deckCharactersGroup);
+  rigPivot.add(shipCrew.rigLookoutGroup);
+
+  // 1. Sculpted Tapered Hull + Planked Main Deck + Keel + Rudder (cached shared geometries)
+  const hull = new THREE.Mesh(getSharedSculptedHullGeometry(), hullMat);
   hull.castShadow = true;
   hull.receiveShadow = true;
   addInkEdges(hull, 38, 0x0b0f1d, 0.34);
   visualBody.add(hull);
 
-  const mainDeck = new THREE.Mesh(createHullDeckPlateGeometry(), deckMat);
+  const mainDeck = new THREE.Mesh(getSharedDeckPlateGeometry(), deckMat);
   mainDeck.position.y = 1.24;
   mainDeck.receiveShadow = true;
   visualBody.add(mainDeck);
@@ -407,35 +519,39 @@ export function buildCorsairShip(
   rudder.position.set(0, 0.28, 4.22);
   visualBody.add(rudder);
 
-  // Hero Flagship Hull Craftsmanship: copper waterline sheathing, rubbing wales, bow trailboards, chainwales & sheer balusters
-  if (!isEnemy) {
-    // Tapered copper-sheathed lower hull plating & curved oak rubbing wales
-    for (let seg = 0; seg < 6; seg += 1) {
-      const t0 = 0.18 + (seg / 6) * 0.76;
-      const t1 = 0.18 + ((seg + 1) / 6) * 0.76;
-      const tm = (t0 + t1) * 0.5;
-      const zm = -5.85 + tm * 9.7;
-      const segLen = (t1 - t0) * 9.75;
-      const wHalf = hullHalfBeam(tm);
-      const sheerY = hullSheerTop(tm);
+  // Copper waterline sheathing & oak rubbing wales across all combat hulls (cached/mid LOD)
+  for (let seg = 0; seg < 6; seg += 1) {
+    const t0 = 0.18 + (seg / 6) * 0.76;
+    const t1 = 0.18 + ((seg + 1) / 6) * 0.76;
+    const tm = (t0 + t1) * 0.5;
+    const zm = -5.85 + tm * 9.7;
+    const segLen = (t1 - t0) * 9.75;
+    const wHalf = hullHalfBeam(tm);
+    const sheerY = hullSheerTop(tm);
 
-      for (const side of [-1, 1]) {
-        const copperPlate = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.46, segLen), copperMat);
-        copperPlate.position.set(side * (wHalf * 0.84), 0.32, zm);
-        copperPlate.rotation.y = side * (tm < 0.44 ? -0.18 : tm > 0.74 ? 0.08 : 0);
-        visualBody.add(copperPlate);
+    for (const side of [-1, 1]) {
+      const copperPlate = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.46, segLen), isWraith ? ironMat : copperMat);
+      copperPlate.position.set(side * (wHalf * 0.84), 0.32, zm);
+      copperPlate.rotation.y = side * (tm < 0.44 ? -0.18 : tm > 0.74 ? 0.08 : 0);
+      midDetailGroup.add(copperPlate);
 
-        const lowerWale = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.12, segLen * 1.03), darkTrimMat);
-        lowerWale.position.set(side * (wHalf * 0.97), sheerY - 0.38, zm);
-        lowerWale.rotation.y = side * (tm < 0.44 ? -0.18 : tm > 0.74 ? 0.08 : 0);
-        visualBody.add(lowerWale);
+      const lowerWale = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.12, segLen * 1.03), darkTrimMat);
+      lowerWale.position.set(side * (wHalf * 0.97), sheerY - 0.38, zm);
+      lowerWale.rotation.y = side * (tm < 0.44 ? -0.18 : tm > 0.74 ? 0.08 : 0);
+      midDetailGroup.add(lowerWale);
 
-        const upperWale = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, segLen * 1.03), crimsonPaintMat);
-        upperWale.position.set(side * (wHalf * 1.0), sheerY - 0.14, zm);
-        upperWale.rotation.y = side * (tm < 0.44 ? -0.18 : tm > 0.74 ? 0.08 : 0);
-        visualBody.add(upperWale);
-      }
+      const upperWale = new THREE.Mesh(
+        new THREE.BoxGeometry(0.11, 0.11, segLen * 1.03),
+        isBoss && actId === 3 ? ironMat : crimsonPaintMat,
+      );
+      upperWale.position.set(side * (wHalf * 1.0), sheerY - 0.14, zm);
+      upperWale.rotation.y = side * (tm < 0.44 ? -0.18 : tm > 0.74 ? 0.08 : 0);
+      midDetailGroup.add(upperWale);
     }
+  }
+
+  // Hero Flagship Hull Craftsmanship: bow trailboards, chainwales & sheer balusters
+  if (!isEnemy) {
 
     // Carved gilded bow headrails / trailboards, stempost scroll & gammoning collar
     const cutwater = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.12, 1.24), darkTrimMat);
@@ -499,29 +615,45 @@ export function buildCorsairShip(
     }
   }
 
-  // Port & Starboard curved gunwale brass rails + oak bulwark stanchions & turned balusters
+  // Port & Starboard curved gunwale brass rails + InstancedMesh oak bulwark stanchions & turned balusters
+  const postCount = !isEnemy ? 10 : 7;
+  const instDummy = new THREE.Object3D();
+  const postInst = new THREE.InstancedMesh(fittingGeos.stanchion, darkTrimMat, postCount * 2);
+  postInst.castShadow = true;
+  let postIdx = 0;
+  let balusterInst: THREE.InstancedMesh | null = null;
+  let balusterIdx = 0;
+  if (!isEnemy) {
+    balusterInst = new THREE.InstancedMesh(fittingGeos.baluster, brassMat, (postCount - 1) * 2);
+  }
   for (const side of [-1, 1]) {
-    const postCount = !isEnemy ? 10 : 7;
     for (let s = 0; s < postCount; s += 1) {
       const t = 0.2 + (s / (postCount - 1)) * 0.72;
       const z = -5.85 + t * 9.7;
       const x = side * hullHalfBeam(t) * 0.94;
       const y = hullSheerTop(t);
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.3, 0.14), darkTrimMat);
-      post.position.set(x, y + 0.08, z);
-      post.castShadow = true;
-      visualBody.add(post);
+      instDummy.position.set(x, y + 0.08, z);
+      instDummy.rotation.set(0, 0, 0);
+      instDummy.scale.setScalar(1);
+      instDummy.updateMatrix();
+      postInst.setMatrixAt(postIdx++, instDummy.matrix);
 
-      if (!isEnemy && s < postCount - 1) {
-        const baluster = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.04, 0.28, 6), brassMat);
-        baluster.position.set(x * 0.98, y + 0.16, z + 0.38);
-        fineDetailGroup.add(baluster);
+      if (balusterInst && s < postCount - 1) {
+        instDummy.position.set(x * 0.98, y + 0.16, z + 0.38);
+        instDummy.updateMatrix();
+        balusterInst.setMatrixAt(balusterIdx++, instDummy.matrix);
       }
     }
     const rail = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, 7.15), brassMat);
     rail.position.set(side * 1.38, 1.4, -0.05);
     rail.castShadow = true;
     visualBody.add(rail);
+  }
+  postInst.instanceMatrix.needsUpdate = true;
+  midDetailGroup.add(postInst);
+  if (balusterInst) {
+    balusterInst.instanceMatrix.needsUpdate = true;
+    fineDetailGroup.add(balusterInst);
   }
 
   // Bowsprit + Jibboom + Spritsail Yard + Martingale + carved figurehead prow
@@ -828,17 +960,23 @@ export function buildCorsairShip(
     compassDome.position.set(0, 2.31, 1.28);
     fineDetailGroup.add(binnacle, compassDome);
 
-    // Stacked iron shot garlands beside main hatch
+    // Stacked iron shot garlands beside main hatch (InstancedMesh batched)
+    const shotInst = new THREE.InstancedMesh(fittingGeos.shotBall, ironMat, 6);
+    let shotIdx = 0;
     for (const side of [-1, 1]) {
       const shotFrame = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.05, 0.44), darkTrimMat);
       shotFrame.position.set(side * 0.62, 1.28, -0.95);
       fineDetailGroup.add(shotFrame);
       for (const sz of [-1.08, -0.95, -0.82]) {
-        const shotBall = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 6), ironMat);
-        shotBall.position.set(side * 0.62, 1.33, sz);
-        fineDetailGroup.add(shotBall);
+        instDummy.position.set(side * 0.62, 1.33, sz);
+        instDummy.rotation.set(0, 0, 0);
+        instDummy.scale.setScalar(1);
+        instDummy.updateMatrix();
+        shotInst.setMatrixAt(shotIdx++, instDummy.matrix);
       }
     }
+    shotInst.instanceMatrix.needsUpdate = true;
+    fineDetailGroup.add(shotInst);
   }
 
   // Tapered Forecastle raised deck + deck cargo grate + coiled rope
@@ -862,12 +1000,17 @@ export function buildCorsairShip(
   visualBody.add(hatch);
 
   if (!isEnemy) {
-    // Slatted main cargo grating bars + coopered oak rum casks + bow hawser coil
+    // Slatted main cargo grating bars (InstancedMesh) + coopered oak rum casks + bow hawser coil
+    const grateInst = new THREE.InstancedMesh(fittingGeos.grateSlat, deckMat, 5);
     for (let g = -2; g <= 2; g += 1) {
-      const slat = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.03, 0.05), deckMat);
-      slat.position.set(0, 1.39, -0.95 + g * 0.19);
-      fineDetailGroup.add(slat);
+      instDummy.position.set(0, 1.39, -0.95 + g * 0.19);
+      instDummy.rotation.set(0, 0, 0);
+      instDummy.scale.setScalar(1);
+      instDummy.updateMatrix();
+      grateInst.setMatrixAt(g + 2, instDummy.matrix);
     }
+    grateInst.instanceMatrix.needsUpdate = true;
+    fineDetailGroup.add(grateInst);
     for (const cz of [-1.42, -1.68]) {
       const cask = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.34, 8), deckMat);
       cask.position.set(0.68, 1.41, cz);
@@ -885,33 +1028,63 @@ export function buildCorsairShip(
   }
 
   const ropeCoil = new THREE.Mesh(
-    new THREE.TorusGeometry(0.24, 0.06, 6, 14),
+    fittingGeos.ropeCoil,
     new THREE.MeshStandardMaterial({ color: 0xb79765, roughness: 0.92 }),
   );
   ropeCoil.rotation.x = Math.PI / 2;
   ropeCoil.position.set(-0.62, 1.3, -1.7);
   visualBody.add(ropeCoil);
 
-  // Helm pedestal + 8-spoke captain's wheel inside AnimationMixer-owned helmPivot
-  const helmStand = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.55, 0.24), darkTrimMat);
+  // Helm pedestal + Quarterdeck Binnacle Compass Lantern + 8-spoke captain's wheel
+  const helmStand = new THREE.Mesh(fittingGeos.helmStand, darkTrimMat);
   helmStand.position.set(0, 2.1, 1.68);
   visualBody.add(helmStand);
 
+  const binnacleStand = new THREE.Mesh(fittingGeos.binnacleBody, brassMat);
+  binnacleStand.position.set(0, 2.02, 1.41);
+  const binnacleGlowMat = new THREE.MeshBasicMaterial({
+    color: !isEnemy ? 0xffd27a : 0xff6b45,
+    transparent: true,
+    opacity: 0.88,
+  });
+  const binnacleOrb = new THREE.Mesh(fittingGeos.binnacleGlass, binnacleGlowMat);
+  binnacleOrb.position.set(0, 2.21, 1.41);
+  midDetailGroup.add(binnacleStand, binnacleOrb);
+
+  // Speed-reactive bow cutwater foam plumes
+  const bowSprayMat = new THREE.MeshBasicMaterial({
+    color: 0xdff4ff,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  const bowSprayPort = new THREE.Mesh(fittingGeos.bowSpray, bowSprayMat);
+  bowSprayPort.position.set(-0.52, 0.28, -4.95);
+  bowSprayPort.rotation.set(Math.PI * 0.42, 0, 0.56);
+  const bowSprayStbd = new THREE.Mesh(fittingGeos.bowSpray, bowSprayMat);
+  bowSprayStbd.position.set(0.52, 0.28, -4.95);
+  bowSprayStbd.rotation.set(Math.PI * 0.42, 0, -0.56);
+  visualBody.add(bowSprayPort, bowSprayStbd);
+
   const wheelGroup = new THREE.Group();
-  const wheelRim = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.045, 8, 18), !isEnemy ? darkTrimMat : brassMat);
+  const wheelRim = new THREE.Mesh(fittingGeos.wheelRim, !isEnemy ? darkTrimMat : brassMat);
   wheelGroup.add(wheelRim);
   for (let s = 0; s < 4; s += 1) {
-    const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.86, 6), brassMat);
+    const spoke = new THREE.Mesh(fittingGeos.wheelSpoke, brassMat);
     spoke.rotation.z = (s / 4) * Math.PI;
     wheelGroup.add(spoke);
   }
   helmPivot.add(wheelGroup);
 
-  // 3. Glowing Brass-Caged Stern Lantern
+  // 3. Glowing Brass-Caged Stern Lantern (Act-distinct flagship hues on bosses)
   const lanternHex = !isEnemy
     ? 0xffcc66
     : isBoss
-      ? 0xff422a
+      ? actId === 3
+        ? 0x62f2ff
+        : actId === 2
+          ? 0xff7b28
+          : 0xff3b2a
       : isWraith
         ? 0x62f2ff
         : archetype === 'fireship'
@@ -944,6 +1117,12 @@ export function buildCorsairShip(
     const brazierCage = buildLanternCage(ironMat, 0.48, 0.72);
     brazierCage.position.copy(flameOrb.position);
     visualBody.add(brazierCage);
+    // Mid-deck powder kegs ready to detonate
+    for (const pz of [-1.95, -1.52]) {
+      const keg = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.42, 8), crimsonPaintMat);
+      keg.position.set(-0.56, 1.46, pz);
+      midDetailGroup.add(keg);
+    }
   } else if (archetype === 'mortar') {
     const mortarBase = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.76, 0.48, 12), darkTrimMat);
     mortarBase.position.set(0, 1.48, -0.9);
@@ -964,6 +1143,16 @@ export function buildCorsairShip(
     const healCage = buildLanternCage(brassMat, 0.4, 0.66);
     healCage.position.copy(healOrb.position);
     visualBody.add(healCage);
+  } else if (isWraith) {
+    // Spectral eerie ribcage arches curving up from gunwales
+    for (const rz of [-1.6, -0.2, 1.1]) {
+      for (const side of [-1, 1]) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.95, 0.14), ironMat);
+        rib.position.set(side * 1.42, 1.58, rz);
+        rib.rotation.z = side * 0.28;
+        midDetailGroup.add(rib);
+      }
+    }
   }
 
   if (isBoss) {
@@ -977,10 +1166,36 @@ export function buildCorsairShip(
     }
     const ramGeo = new THREE.ConeGeometry(0.46, 2.2, 8);
     ramGeo.rotateX(-Math.PI / 2);
-    const ram = new THREE.Mesh(ramGeo, brassMat);
+    const ram = new THREE.Mesh(ramGeo, actId === 2 ? ironMat : brassMat);
     ram.position.set(0, 0.56, -6.75);
     ram.castShadow = true;
     visualBody.add(ram);
+
+    // Act-specific Admiral superstructure ornament
+    if (actId === 2) {
+      // Ashen Pyre volcanic bow braziers
+      for (const sx of [-0.62, 0.62]) {
+        const pyreOrb = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.2, 0),
+          new THREE.MeshBasicMaterial({ color: 0xff7b28 }),
+        );
+        pyreOrb.position.set(sx, 2.02, -3.55);
+        midDetailGroup.add(pyreOrb);
+      }
+    } else if (actId === 3) {
+      // Black Sovereign gilded crown arch above stern gallery
+      const sovArch = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.08, 6, 14, Math.PI), brassMat);
+      sovArch.position.set(0, 2.05, 3.74);
+      midDetailGroup.add(sovArch);
+    } else {
+      // Crimson Fang Twin Ruby Prow Fangs
+      for (const sx of [-0.36, 0.36]) {
+        const fang = new THREE.Mesh(new THREE.ConeGeometry(0.14, 1.05, 6), crimsonPaintMat);
+        fang.rotation.x = -Math.PI * 0.42;
+        fang.position.set(sx, 0.88, -6.15);
+        midDetailGroup.add(fang);
+      }
+    }
   }
 
   const lanternWorldTarget = new THREE.Object3D();
@@ -1058,12 +1273,12 @@ export function buildCorsairShip(
   rigPivot.add(mast);
 
   for (const bandY of !isEnemy ? [2.2, 3.9, 6.6, 7.85] : [2.2, 3.9, 6.6]) {
-    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.145, 0.14, 10), ironMat);
+    const band = new THREE.Mesh(fittingGeos.mastBand, ironMat);
     band.position.set(0, bandY, -0.35);
     rigPivot.add(band);
   }
 
-  const crowsNest = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.34, 0.36, 10), darkTrimMat);
+  const crowsNest = new THREE.Mesh(fittingGeos.crowsNest, darkTrimMat);
   crowsNest.position.set(0, 5.75, -0.35);
   crowsNest.castShadow = true;
   rigPivot.add(crowsNest);
@@ -1078,19 +1293,19 @@ export function buildCorsairShip(
     }
   }
 
-  const nestRail = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.035, 6, 12), brassMat);
+  const nestRail = new THREE.Mesh(fittingGeos.nestRail, brassMat);
   nestRail.rotation.x = Math.PI / 2;
   nestRail.position.set(0, 6.02, -0.35);
   rigPivot.add(nestRail);
 
-  const yard = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.085, 4.85, 8), darkTrimMat);
+  const yard = new THREE.Mesh(fittingGeos.yard, darkTrimMat);
   yard.rotation.z = Math.PI / 2;
   yard.position.set(0, 5.25, -0.35);
   yard.castShadow = true;
   rigPivot.add(yard);
 
   for (const yx of [-2.42, 2.42]) {
-    const cap = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 6), brassMat);
+    const cap = new THREE.Mesh(fittingGeos.yardCap, brassMat);
     cap.position.set(yx, 5.25, -0.35);
     rigPivot.add(cap);
   }
@@ -1143,7 +1358,11 @@ export function buildCorsairShip(
   const sailTex = createEngravedSailTexture(isEnemy);
   const sailDetail = createSailDetailMaps();
   const baseSailColor = isBoss
-    ? 0x6e1919
+    ? actId === 3
+      ? 0x1e2c54
+      : actId === 2
+        ? 0x451f18
+        : 0x6e1919
     : isWraith
       ? 0x72f0ff
       : archetype === 'fireship'
@@ -1154,7 +1373,11 @@ export function buildCorsairShip(
             ? 0x295948
             : 0xffffff;
   const baseSailEmissive = isBoss
-    ? 0x5c1814
+    ? actId === 3
+      ? 0x164a78
+      : actId === 2
+        ? 0x6e2b12
+        : 0x5c1814
     : isWraith
       ? 0x2ca9c9
       : archetype === 'fireship'
@@ -1366,54 +1589,83 @@ export function buildCorsairShip(
   pennantMesh.position.set(0, 0, !isEnemy ? 0.02 : 0);
   pennantPivot.add(pennantMesh);
 
-  // 6. Broadside Brass Cannons Mounted on Wheeled Timber Gun Carriages + Crimson Gunport Lids + Cascabels & Trunnions
+  // 6. Broadside Brass Cannons Mounted on Wheeled Timber Gun Carriages (Shared Geos + Instanced Trucks + Physical Recoil)
   const cannonMuzzlesPort: THREE.Vector3[] = [];
   const cannonMuzzlesStbd: THREE.Vector3[] = [];
   const cannonZOffsets = isBoss ? [-2.0, -1.0, 0, 1.0, 2.0] : [-1.4, -0.1, 1.2];
+  const cannonUnits: Array<{
+    side: -1 | 1;
+    barrel: THREE.Mesh;
+    muzzleRing: THREE.Mesh;
+    carriage: THREE.Mesh;
+    restBarrelX: number;
+    restMuzzleX: number;
+    restCarriageX: number;
+  }> = [];
+  const truckInst = new THREE.InstancedMesh(fittingGeos.truck, ironMat, cannonZOffsets.length * 4);
+  let truckIdx = 0;
+
   for (const cz of cannonZOffsets) {
-    for (const side of [-1, 1]) {
-      const carriage = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.2, 0.36), darkTrimMat);
-      carriage.position.set(side * 1.12, 1.32, cz);
+    for (const side of [-1, 1] as const) {
+      const restCarriageX = side * 1.12;
+      const carriage = new THREE.Mesh(fittingGeos.carriage, darkTrimMat);
+      carriage.position.set(restCarriageX, 1.32, cz);
       carriage.castShadow = true;
       visualBody.add(carriage);
 
+      // Gunport coaming lid, cascabel, trunnion & wheels across ALL combat vessels (LOD-culled at range)
+      const lid = new THREE.Mesh(fittingGeos.lid, crimsonPaintMat);
+      lid.position.set(side * 1.44, 1.56, cz);
+      lid.rotation.z = side * -0.22;
+      midDetailGroup.add(lid);
+
+      const cascabel = new THREE.Mesh(fittingGeos.cascabel, brassMat);
+      cascabel.position.set(side * 0.84, 1.42, cz);
+      const trunnion = new THREE.Mesh(fittingGeos.trunnion, brassMat);
+      trunnion.rotation.x = Math.PI / 2;
+      trunnion.position.set(side * 1.24, 1.41, cz);
+      fineDetailGroup.add(cascabel, trunnion);
+
       if (!isEnemy) {
-        // Gunport crimson coaming frame + lifted port lid + carriage trucks, trunnion lugs & cascabel pommel
-        const lid = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.04, 0.36), crimsonPaintMat);
-        lid.position.set(side * 1.44, 1.56, cz);
-        lid.rotation.z = side * -0.22;
-        visualBody.add(lid);
-        const cascabel = new THREE.Mesh(new THREE.SphereGeometry(0.068, 6, 6), brassMat);
-        cascabel.position.set(side * 0.84, 1.42, cz);
-        const breechBand = new THREE.Mesh(new THREE.TorusGeometry(0.112, 0.022, 6, 10), brassMat);
+        const breechBand = new THREE.Mesh(fittingGeos.breechBand, brassMat);
         breechBand.rotation.y = Math.PI / 2;
         breechBand.position.set(side * 1.06, 1.42, cz);
-        const trunnion = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.38, 6), brassMat);
-        trunnion.rotation.x = Math.PI / 2;
-        trunnion.position.set(side * 1.24, 1.41, cz);
-        const breechingLoop = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.016, 5, 8, Math.PI), ironMat);
+        const breechingLoop = new THREE.Mesh(fittingGeos.breechingLoop, ironMat);
         breechingLoop.rotation.y = Math.PI / 2;
         breechingLoop.position.set(side * 0.9, 1.38, cz);
-        fineDetailGroup.add(cascabel, breechBand, trunnion, breechingLoop);
-        for (const wz of [-0.14, 0.14]) {
-          const truck = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.06, 8), ironMat);
-          truck.rotation.x = Math.PI / 2;
-          truck.position.set(side * 1.16, 1.24, cz + wz);
-          fineDetailGroup.add(truck);
-        }
+        fineDetailGroup.add(breechBand, breechingLoop);
       }
 
-      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.115, 0.96, 10), brassMat);
+      for (const wz of [-0.14, 0.14]) {
+        instDummy.position.set(side * 1.16, 1.24, cz + wz);
+        instDummy.rotation.set(Math.PI / 2, 0, 0);
+        instDummy.scale.setScalar(1);
+        instDummy.updateMatrix();
+        truckInst.setMatrixAt(truckIdx++, instDummy.matrix);
+      }
+
+      const restBarrelX = side * 1.36;
+      const barrel = new THREE.Mesh(fittingGeos.barrel, brassMat);
       barrel.rotation.z = side === -1 ? Math.PI / 2 : -Math.PI / 2;
-      barrel.position.set(side * 1.36, 1.42, cz);
+      barrel.position.set(restBarrelX, 1.42, cz);
       barrel.castShadow = true;
       visualBody.add(barrel);
 
-      // Muzzle flare ring
-      const muzzleRing = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.02, 6, 10), brassMat);
+      const restMuzzleX = side * 1.82;
+      const muzzleRing = new THREE.Mesh(fittingGeos.muzzleRing, brassMat);
       muzzleRing.rotation.y = Math.PI / 2;
-      muzzleRing.position.set(side * 1.82, 1.42, cz);
+      muzzleRing.position.set(restMuzzleX, 1.42, cz);
       visualBody.add(muzzleRing);
+
+      cannonUnits.push({
+        side,
+        barrel,
+        muzzleRing,
+        carriage,
+        restBarrelX,
+        restMuzzleX,
+        restCarriageX,
+      });
 
       if (side === -1) {
         cannonMuzzlesPort.push(new THREE.Vector3(-1.85 * scale, 1.42 * scale, cz * scale));
@@ -1422,6 +1674,8 @@ export function buildCorsairShip(
       }
     }
   }
+  truckInst.instanceMatrix.needsUpdate = true;
+  fineDetailGroup.add(truckInst);
 
   let currentSail = 0.5;
   let crestActive = false;
@@ -1435,6 +1689,9 @@ export function buildCorsairShip(
   let activeSailEmissive = baseSailEmissive;
   let currentLanternHex = lanternHex;
   let hullDamageRatio = 1;
+  let portRecoil = 0;
+  let stbdRecoil = 0;
+  let prevAnimTime = -1;
   const baseHullTint = new THREE.Color(0xffffff);
   const scorchedHullTint = new THREE.Color(0x5d453b);
   const sailColorScratch = new THREE.Color();
@@ -1459,6 +1716,7 @@ export function buildCorsairShip(
     },
     setHullDamageRatio(ratio: number) {
       hullDamageRatio = Math.max(0, Math.min(1, ratio));
+      shipCrew.setDamageState(hullDamageRatio);
       const wear = Math.max(0, Math.min(1, (0.78 - hullDamageRatio) / 0.78));
       hullMat.color.copy(baseHullTint).lerp(scorchedHullTint, wear * 0.65);
       if (!sailDamaged) {
@@ -1468,6 +1726,7 @@ export function buildCorsairShip(
     },
     setBossEnraged(enraged: boolean) {
       bossEnraged = enraged;
+      shipCrew.setBossEnraged(enraged);
       if (enraged && isBoss) {
         activeSailColor = 0x9b1b1b;
         activeSailEmissive = 0xa82a1a;
@@ -1481,7 +1740,8 @@ export function buildCorsairShip(
       }
     },
     setCrestStyle(crestId: ShipCrestId) {
-      if (isEnemy) return;
+      if (isEnemy || isConvoyEscort) return;
+      shipCrew.setCrestStyle(crestId);
       const spec = SHIP_CREST_SPECS[crestId] ?? SHIP_CREST_SPECS.corsair;
       activeSailColor = spec.sailHex;
       activeSailEmissive = spec.sailEmissiveHex;
@@ -1502,8 +1762,9 @@ export function buildCorsairShip(
       }
     },
     setShipLoadoutStyle(shipClass: ShipClassId, figId: FigureheadId, hullModule?: HullModuleId) {
-      if (isEnemy) return;
+      if (isEnemy || isConvoyEscort) return;
       activeShipClass = shipClass;
+      shipCrew.setShipClass(shipClass);
       if (hullModule) activeHullModule = hullModule;
       scale = SHIP_CLASS_SPECS[shipClass]?.hullScale ?? 1.0;
       shadowDisc.scale.setScalar(scale);
@@ -1544,6 +1805,11 @@ export function buildCorsairShip(
     setTelegraphFlash(amount: number) {
       telegraphAmt = Math.max(0, Math.min(1, amount));
     },
+    triggerBroadsideRecoil(side: 'port' | 'starboard' | 'both') {
+      if (side === 'port' || side === 'both') portRecoil = 1;
+      if (side === 'starboard' || side === 'both') stbdRecoil = 1;
+      shipCrew.triggerBroadsideOrder(side);
+    },
     setAbilityVfx(opts: { smokeActive: boolean; stormWakeActive: boolean }) {
       smokeActive = opts.smokeActive;
       stormWakeActive = opts.stormWakeActive;
@@ -1575,16 +1841,39 @@ export function buildCorsairShip(
         sailMat.emissiveIntensity = isBoss ? (bossEnraged ? 0.62 : 0.42) : isEnemy ? 0.24 : 0.16;
       }
     },
-    updateAnimation(time: number, squashY: number, speed: number, camDist = 28) {
+    updateAnimation(time: number, squashY: number, speed: number, camDist = 28, dtArg?: number) {
+      const dt = dtArg ?? (prevAnimTime >= 0 ? Math.min(0.05, Math.max(0.001, time - prevAnimTime)) : 0.016);
+      prevAnimTime = time;
+
       const xz = 1 / Math.sqrt(Math.max(0.65, squashY));
       visualBody.scale.set(scale * xz, scale * squashY, scale * xz);
-      // Camera-distance LOD toggle for close-up rigging, trucks, balusters & deck fittings
-      fineDetailGroup.visible = camDist < 54;
+
+      // 3-Tier camera-distance LOD culling for mid superstructure & fine fittings/crew
+      midDetailGroup.visible = camDist < 96;
+      fineDetailGroup.visible = camDist < 46;
+
       // Subtle permanent list when hull heavily damaged
       const damageList = hullDamageRatio < 0.45 ? (0.45 - hullDamageRatio) * 0.28 : 0;
       visualBody.rotation.z = damageList;
       if (isEnemy) {
         wheelGroup.rotation.z = Math.sin(time * 0.9) * 0.25;
+      }
+
+      // Update Hero & NPC 3D crew animations + broadside orders
+      const combatIntensity = bossEnraged ? 1 : crestActive || stormWakeActive || telegraphAmt > 0.1 ? 0.85 : 0.2;
+      shipCrew.update(time, dt, wheelGroup.rotation.z, speed, combatIntensity, camDist);
+
+      // Spring-decay physical cannon recoil kick on fired broadside
+      if (portRecoil > 0.001 || stbdRecoil > 0.001) {
+        portRecoil = Math.max(0, portRecoil - dt * 2.4);
+        stbdRecoil = Math.max(0, stbdRecoil - dt * 2.4);
+        for (const cu of cannonUnits) {
+          const rAmt = cu.side === -1 ? portRecoil : stbdRecoil;
+          const kickInward = -cu.side * rAmt * 0.26;
+          cu.barrel.position.x = cu.restBarrelX + kickInward;
+          cu.muzzleRing.position.x = cu.restMuzzleX + kickInward;
+          cu.carriage.position.x = cu.restCarriageX + kickInward * 0.72;
+        }
       }
 
       const sailScaleY = 0.22 + currentSail * 0.82;
@@ -1605,6 +1894,13 @@ export function buildCorsairShip(
       pennantMesh.rotation.y = Math.sin(time * (!isEnemy ? 7.2 : 5.2)) * (!isEnemy ? 0.14 : 0.22);
       const lanternPulse = (1 + Math.sin(time * 6.4) * 0.14) * (1 + telegraphAmt * 0.58);
       lanternGlowMesh.scale.setScalar(lanternPulse);
+
+      const speedRatio = Math.max(0, Math.min(1.2, (speed - 2.2) / 11.5));
+      bowSprayMat.opacity = speedRatio * (0.28 + Math.sin(time * 11.5) * 0.08);
+      const sprayScale = 0.55 + speedRatio * 0.85;
+      bowSprayPort.scale.set(sprayScale * 0.85, sprayScale, sprayScale);
+      bowSprayStbd.scale.set(sprayScale * 0.85, sprayScale, sprayScale);
+
       if (isEnemy) {
         const lMat = lanternGlowMesh.material as THREE.MeshBasicMaterial;
         lMat.color.setHex(telegraphAmt > 0.05 ? 0xff2b1f : currentLanternHex);
@@ -3825,7 +4121,7 @@ export interface BuiltMerchantSkiff {
   root: THREE.Group;
   visualBody: THREE.Group;
   beaconWorldTarget: THREE.Object3D;
-  update: (time: number, inRange: boolean) => void;
+  update: (time: number, inRange: boolean, camDist?: number) => void;
 }
 
 export function buildMerchantSkiff(): BuiltMerchantSkiff {
@@ -3855,7 +4151,7 @@ export function buildMerchantSkiff(): BuiltMerchantSkiff {
     roughness: 0.68,
     metalness: 0.08,
   });
-  const hull = new THREE.Mesh(createSculptedHullGeometry(), hullMat);
+  const hull = new THREE.Mesh(getSharedSculptedHullGeometry(), hullMat);
   hull.scale.set(0.95, 0.95, 0.92);
   hull.castShadow = true;
   hull.receiveShadow = true;
@@ -3900,6 +4196,10 @@ export function buildMerchantSkiff(): BuiltMerchantSkiff {
   sail.castShadow = true;
   visualBody.add(sail);
 
+  // Merchant Skipper & Deckhand NPC crew
+  const merchantCrew = buildMerchantCrew();
+  visualBody.add(merchantCrew.group);
+
   // Friendly emerald-gold trade lantern & circular bazaar hail ring
   const lanternMat = new THREE.MeshBasicMaterial({ color: 0xffe488 });
   const lantern = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), lanternMat);
@@ -3927,7 +4227,7 @@ export function buildMerchantSkiff(): BuiltMerchantSkiff {
     root,
     visualBody,
     beaconWorldTarget,
-    update(time: number, inRange: boolean) {
+    update(time: number, inRange: boolean, camDist = 28) {
       visualBody.position.y = Math.sin(time * 1.9) * 0.18;
       visualBody.rotation.z = Math.sin(time * 1.3) * 0.045;
       lantern.rotation.y = time * 2.1;
@@ -3935,6 +4235,7 @@ export function buildMerchantSkiff(): BuiltMerchantSkiff {
       ringMat.color.setHex(inRange ? 0xffe082 : 0x54f2a8);
       ringMat.opacity = inRange ? 0.78 : 0.34 + Math.sin(time * 2.8) * 0.07;
       ring.rotation.z = -time * 0.35;
+      merchantCrew.update(time, inRange, camDist);
     },
   };
 }

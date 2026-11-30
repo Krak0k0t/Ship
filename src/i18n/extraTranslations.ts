@@ -139,6 +139,12 @@ export type ExtraTranslationKeys = {
   newVoyageBtn: string;
   voyageModalTitle: string;
   voyageModalSub: string;
+  storyAct1Opening: string;
+  storyAct2Opening: string;
+  storyAct3Opening: string;
+  storyAct1Phase2: string;
+  storyAct2Phase2: string;
+  storyAct3Phase2: string;
 
   // Chapter Select Modal
   chaptersBtn: string;
@@ -794,6 +800,12 @@ const EN: ExtraTranslationKeys = {
   voyageModalSub: 'Choose sea act, difficulty, and optional black contracts before casting off.',
   nextPageBtn: 'Next',
   prevPageBtn: 'Back',
+  storyAct1Opening: 'Smuggler Shoals ahead! Break the Crimson Fang blockade before dawn.',
+  storyAct2Opening: 'Ash rains on the Caldera! Scatter the Pyre scouts and watch the sea fort!',
+  storyAct3Opening: 'Into the Abyssal Frost — shatter the Crown vanguard and wake the Kraken!',
+  storyAct1Phase2: 'Crimson Fang raises the blood-standard — brace for desperate broadsides!',
+  storyAct2Phase2: 'Ashen Pyre kindles pitch-cauldrons! Avoid the burning wake!',
+  storyAct3Phase2: 'The Black Sovereign crowns the storm — strike before the Maelstrom closes!',
 };
 
 const RU: ExtraTranslationKeys = {
@@ -1185,6 +1197,12 @@ const RU: ExtraTranslationKeys = {
   voyageModalSub: 'Выберите акт, сложность и чёрные контракты перед выходом в море.',
   nextPageBtn: 'Дальше',
   prevPageBtn: 'Назад',
+  storyAct1Opening: 'Впереди Рифы Контрабандистов! Прорвите блокаду «Багрового Клыка» до рассвета.',
+  storyAct2Opening: 'Пепел над Кальдерой! Разбейте дозор «Костра» и берегитесь форта!',
+  storyAct3Opening: 'К Бездне Льда — сокрушите авангард Короны, даже если проснётся Кракен!',
+  storyAct1Phase2: '«Багровый Клык» поднял алый штандарт — держите строй под шквалом!',
+  storyAct2Phase2: '«Пепельный Костёр» запалил смоляные котлы — уходите из огненного кильватера!',
+  storyAct3Phase2: '«Чёрный Суверен» повелевает бурей — бейте в борт, пока не сомкнулся Вихрь!',
 };
 
 // Provide complete overrides per language while cleanly reusing concise terms where appropriate

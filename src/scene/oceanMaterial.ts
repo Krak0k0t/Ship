@@ -236,7 +236,7 @@ export function createOceanMaterial(): OceanSurfaceController {
     envMapIntensity: 0.04,
   });
 
-  material.customProgramCacheKey = () => 'twilight-corsair-ocean-v8';
+  material.customProgramCacheKey = () => 'twilight-corsair-ocean-v10';
 
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
@@ -276,7 +276,7 @@ export function createOceanMaterial(): OceanSurfaceController {
         float eps = 0.24;
         float chopX = oceanChopHeight(oceanXZ + vec2(eps, 0.0), uTime, uWindDir);
         float chopZ = oceanChopHeight(oceanXZ + vec2(0.0, eps), uTime, uWindDir);
-        float chopScale = (0.19 + 0.08 * uStormIntensity) * rippleAtten;
+        float chopScale = (0.21 + 0.09 * uStormIntensity) * rippleAtten;
         vec2 chopSlope = vec2((chopX - chopC) / eps, (chopZ - chopC) / eps) * chopScale;
 
         vec3 oceanWorldN = normalize(vec3(
@@ -285,17 +285,17 @@ export function createOceanMaterial(): OceanSurfaceController {
           -(vOceanMacroSlope.y + chopSlope.y)
         ));
         vec3 oceanViewDir = normalize(cameraPosition - vOceanWorldPos);
-        float oceanFresnel = pow(1.0 - clamp(dot(oceanWorldN, oceanViewDir), 0.0, 1.0), 4.4);
+        float oceanFresnel = pow(1.0 - clamp(dot(oceanWorldN, oceanViewDir), 0.0, 1.0), 4.2);
 
         // Organic frothy seafoam lace & wind-swept whitecap streaks along peak crests
         float foamNoise1 = oceanFbm(oceanXZ * 0.46 - uWindDir * (uTime * 0.68));
         float foamNoise2 = oceanNoise(oceanXZ * 1.45 - uWindDir * (uTime * 0.55) + vec2(uTime * 0.22, -uTime * 0.18));
         vec2 windPerp = vec2(-uWindDir.y, uWindDir.x);
         float windStreak = oceanNoise(vec2(dot(oceanXZ, uWindDir) * 0.18 - uTime * 0.85, dot(oceanXZ, windPerp) * 0.95));
-        float windCapillary = smoothstep(0.60, 0.88, oceanNoise(vec2(dot(oceanXZ, uWindDir) * 0.34 - uTime * 1.25, dot(oceanXZ, windPerp) * 1.35))) * rippleAtten;
+        float windCapillary = smoothstep(0.56, 0.86, oceanNoise(vec2(dot(oceanXZ, uWindDir) * 0.34 - uTime * 1.25, dot(oceanXZ, windPerp) * 1.35))) * rippleAtten;
         float foamLace = foamNoise1 * 0.54 + foamNoise2 * 0.30 + windStreak * 0.16;
         float crestHeight = vOceanWaveNorm + chopC * 0.14 + uStormIntensity * 0.14;
-        float crestFoam = smoothstep(0.75, 0.97, crestHeight) * smoothstep(0.50, 0.78, foamLace);
+        float crestFoam = smoothstep(0.73, 0.95, crestHeight) * smoothstep(0.47, 0.76, foamLace);
 
         // Breaking surf foam rings & shallow turquoise coastal shelf around rocky headlands
         float reefFoam = 0.0;
@@ -327,28 +327,28 @@ export function createOceanMaterial(): OceanSurfaceController {
           }
         }
 
-        float totalFoam = clamp(crestFoam * 0.92 + reefFoam * 0.95 + vortexFoam + vRogueCrest * smoothstep(0.32, 0.72, foamLace) * 0.78, 0.0, 1.0);
+        float totalFoam = clamp(crestFoam * 0.94 + reefFoam * 0.95 + vortexFoam + vRogueCrest * smoothstep(0.32, 0.72, foamLace) * 0.78, 0.0, 1.0);
 
         // Rich water depth & slope shading + shallow lagoon turquoise shelf
-        float depthFactor = clamp(vOceanWaveNorm + chopC * 0.11, 0.0, 1.0);
-        vec3 baseWater = mix(uDeepColor, uShallowColor, smoothstep(0.18, 0.78, depthFactor));
-        baseWater = mix(baseWater, uSubsurfaceColor * 0.88, coastShallow * 0.42);
-        float crestHighlight = smoothstep(0.58, 0.96, depthFactor) * (0.42 + 0.58 * foamNoise1);
-        baseWater = mix(baseWater, uSubsurfaceColor, clamp(crestHighlight * 0.56 + vRogueCrest * 0.42 + windCapillary * 0.14, 0.0, 0.85));
+        float depthFactor = clamp(vOceanWaveNorm + chopC * 0.12, 0.0, 1.0);
+        vec3 baseWater = mix(uDeepColor, uShallowColor, smoothstep(0.16, 0.76, depthFactor));
+        baseWater = mix(baseWater, uSubsurfaceColor * 0.94, coastShallow * 0.48);
+        float crestHighlight = smoothstep(0.56, 0.96, depthFactor) * (0.42 + 0.58 * foamNoise1);
+        baseWater = mix(baseWater, uSubsurfaceColor, clamp(crestHighlight * 0.64 + vRogueCrest * 0.44 + windCapillary * 0.18, 0.0, 0.88));
 
         // Subtle sky reflection at grazing angles + horizon atmospheric mist melt
         float horizonMist = smoothstep(138.0, 226.0, camDist);
-        baseWater = mix(baseWater, uSkyReflectColor, clamp(oceanFresnel * 0.24 + horizonMist * 0.52, 0.0, 0.72));
+        baseWater = mix(baseWater, uSkyReflectColor, clamp(oceanFresnel * 0.30 + horizonMist * 0.58, 0.0, 0.76));
 
         // Foam overlay
-        diffuseColor.rgb = mix(baseWater, uFoamColor, totalFoam * 0.84 * (1.0 - horizonMist * 0.55));
+        diffuseColor.rgb = mix(baseWater, uFoamColor, totalFoam * 0.88 * (1.0 - horizonMist * 0.55));
         `,
       )
       .replace(
         '#include <roughnessmap_fragment>',
         /* glsl */ `
         #include <roughnessmap_fragment>
-        float microRough = mix(0.22, 0.30, chopC * 0.5 + 0.5);
+        float microRough = mix(0.19, 0.28, chopC * 0.5 + 0.5);
         roughnessFactor = mix(microRough, 0.88, totalFoam);
         `,
       )
@@ -364,8 +364,8 @@ export function createOceanMaterial(): OceanSurfaceController {
         /* glsl */ `
         #include <lights_fragment_end>
         // Softly compress broad PBR specular sheets so directional lights sculpt ripples without blinding whiteout or HDR bloom
-        reflectedLight.directSpecular = (reflectedLight.directSpecular / (vec3(1.0) + reflectedLight.directSpecular * 2.8)) * 0.19;
-        reflectedLight.indirectSpecular *= 0.11;
+        reflectedLight.directSpecular = (reflectedLight.directSpecular / (vec3(1.0) + reflectedLight.directSpecular * 2.5)) * 0.24;
+        reflectedLight.indirectSpecular *= 0.14;
         `,
       )
       .replace(
@@ -373,18 +373,18 @@ export function createOceanMaterial(): OceanSurfaceController {
         /* glsl */ `
         #include <emissivemap_fragment>
         // Backlit wave-crest subsurface translucency toward sunset horizon
-        float backLit = pow(clamp(dot(-oceanViewDir, uSunDir), 0.0, 1.0), 3.2);
-        float sssMask = smoothstep(0.54, 0.96, vOceanWaveNorm) * (0.24 + 0.76 * backLit);
-        totalEmissiveRadiance += uSubsurfaceColor * (sssMask * 0.15 + vRogueCrest * 0.10);
+        float backLit = pow(clamp(dot(-oceanViewDir, uSunDir), 0.0, 1.0), 3.0);
+        float sssMask = smoothstep(0.52, 0.96, vOceanWaveNorm) * (0.28 + 0.72 * backLit);
+        totalEmissiveRadiance += uSubsurfaceColor * (sssMask * 0.20 + vRogueCrest * 0.12);
 
         // Crisp jewel-like sun glitter pinpoints across animated wave facets
         vec3 sunHalf = normalize(uSunDir + oceanViewDir);
-        float glint = pow(clamp(dot(oceanWorldN, sunHalf), 0.0, 1.0), 210.0);
-        float glintCore = smoothstep(0.32, 0.86, glint) * 0.20;
+        float glint = pow(clamp(dot(oceanWorldN, sunHalf), 0.0, 1.0), 240.0);
+        float glintCore = smoothstep(0.28, 0.84, glint) * 0.26;
         totalEmissiveRadiance += uSunGlintColor * glintCore * (1.0 - totalFoam * 0.85);
 
         // Subtle fresnel twilight rim
-        totalEmissiveRadiance += uSkyReflectColor * oceanFresnel * 0.022;
+        totalEmissiveRadiance += uSkyReflectColor * oceanFresnel * 0.032;
 
         // Bioluminescent plankton crests & storm lightning sheet illumination
         if (uBiolumIntensity > 0.01) {

@@ -2,6 +2,28 @@ import * as THREE from 'three';
 
 const textureCache = new Map<string, THREE.CanvasTexture>();
 const mapPairCache = new Map<string, { bumpMap: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture }>();
+let preferredAnisotropy = 4;
+
+export function setProceduralTextureAnisotropy(maxAniso: number): void {
+  const target = Math.max(1, Math.min(8, Math.floor(maxAniso)));
+  preferredAnisotropy = target;
+  for (const tex of textureCache.values()) {
+    tex.anisotropy = target;
+    tex.needsUpdate = true;
+  }
+  for (const pair of mapPairCache.values()) {
+    pair.bumpMap.anisotropy = target;
+    pair.roughnessMap.anisotropy = target;
+    pair.bumpMap.needsUpdate = true;
+    pair.roughnessMap.needsUpdate = true;
+  }
+}
+
+function createConfiguredTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.anisotropy = preferredAnisotropy;
+  return tex;
+}
 
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const canvas = document.createElement('canvas');
@@ -66,7 +88,7 @@ export function createEngravedSeaTexture(): THREE.CanvasTexture {
     ctx.stroke();
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createConfiguredTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(16, 16);
@@ -155,7 +177,7 @@ export function createEngravedOakTexture(tint: string): THREE.CanvasTexture {
     ctx.fill();
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createConfiguredTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -232,12 +254,12 @@ export function createOakDetailMaps(): { bumpMap: THREE.CanvasTexture; roughness
     bCtx.stroke();
   }
 
-  const bumpMap = new THREE.CanvasTexture(bCanvas);
+  const bumpMap = createConfiguredTexture(bCanvas);
   bumpMap.wrapS = THREE.RepeatWrapping;
   bumpMap.wrapT = THREE.RepeatWrapping;
   bumpMap.colorSpace = THREE.NoColorSpace;
 
-  const roughnessMap = new THREE.CanvasTexture(rCanvas);
+  const roughnessMap = createConfiguredTexture(rCanvas);
   roughnessMap.wrapS = THREE.RepeatWrapping;
   roughnessMap.wrapT = THREE.RepeatWrapping;
   roughnessMap.colorSpace = THREE.NoColorSpace;
@@ -284,7 +306,7 @@ export function createDeckPlankTexture(): THREE.CanvasTexture {
   ctx.fillStyle = wear;
   ctx.fillRect(0, 0, 256, 256);
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createConfiguredTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -370,7 +392,7 @@ export function createEngravedSailTexture(isEnemy: boolean): THREE.CanvasTexture
   ctx.closePath();
   ctx.fill();
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createConfiguredTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   textureCache.set(key, tex);
   return tex;
@@ -390,7 +412,7 @@ export function createBeamGradientTexture(): THREE.CanvasTexture {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 64, 256);
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createConfiguredTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   textureCache.set(key, tex);
   return tex;
@@ -438,9 +460,9 @@ export function createSailDetailMaps(): { bumpMap: THREE.CanvasTexture; roughnes
     bCtx.stroke();
   }
 
-  const bumpMap = new THREE.CanvasTexture(bCanvas);
+  const bumpMap = createConfiguredTexture(bCanvas);
   bumpMap.colorSpace = THREE.NoColorSpace;
-  const roughnessMap = new THREE.CanvasTexture(rCanvas);
+  const roughnessMap = createConfiguredTexture(rCanvas);
   roughnessMap.colorSpace = THREE.NoColorSpace;
 
   const pair = { bumpMap, roughnessMap };
@@ -499,7 +521,7 @@ export function createEngravedCliffTexture(): THREE.CanvasTexture {
     ctx.fill();
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createConfiguredTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -546,12 +568,12 @@ export function createCliffDetailMaps(): { bumpMap: THREE.CanvasTexture; roughne
     bCtx.stroke();
   }
 
-  const bumpMap = new THREE.CanvasTexture(bCanvas);
+  const bumpMap = createConfiguredTexture(bCanvas);
   bumpMap.wrapS = THREE.RepeatWrapping;
   bumpMap.wrapT = THREE.RepeatWrapping;
   bumpMap.colorSpace = THREE.NoColorSpace;
 
-  const roughnessMap = new THREE.CanvasTexture(rCanvas);
+  const roughnessMap = createConfiguredTexture(rCanvas);
   roughnessMap.wrapS = THREE.RepeatWrapping;
   roughnessMap.wrapT = THREE.RepeatWrapping;
   roughnessMap.colorSpace = THREE.NoColorSpace;
@@ -590,7 +612,7 @@ export function createMasonryTexture(): THREE.CanvasTexture {
     }
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createConfiguredTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -626,12 +648,12 @@ export function createMasonryDetailMaps(): { bumpMap: THREE.CanvasTexture; rough
     }
   }
 
-  const bumpMap = new THREE.CanvasTexture(bCanvas);
+  const bumpMap = createConfiguredTexture(bCanvas);
   bumpMap.wrapS = THREE.RepeatWrapping;
   bumpMap.wrapT = THREE.RepeatWrapping;
   bumpMap.colorSpace = THREE.NoColorSpace;
 
-  const roughnessMap = new THREE.CanvasTexture(rCanvas);
+  const roughnessMap = createConfiguredTexture(rCanvas);
   roughnessMap.wrapS = THREE.RepeatWrapping;
   roughnessMap.wrapT = THREE.RepeatWrapping;
   roughnessMap.colorSpace = THREE.NoColorSpace;
@@ -677,7 +699,7 @@ export function createCrateDetailTexture(tint: string, bandTint = '#202636'): TH
     }
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createConfiguredTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   textureCache.set(key, tex);
   return tex;
@@ -703,7 +725,7 @@ export function createBrushedMetalRoughnessMap(): THREE.CanvasTexture {
     ctx.stroke();
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createConfiguredTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.colorSpace = THREE.NoColorSpace;
@@ -724,7 +746,7 @@ export function createSoftShadowTexture(): THREE.CanvasTexture {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 128, 128);
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createConfiguredTexture(canvas);
   tex.colorSpace = THREE.NoColorSpace;
   textureCache.set(key, tex);
   return tex;
@@ -765,7 +787,7 @@ export function createFoamSpriteTexture(): THREE.CanvasTexture {
     ctx.fill();
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createConfiguredTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   textureCache.set(key, tex);
   return tex;
@@ -858,7 +880,7 @@ export function createPennantPatternTexture(
   }
   ctx.restore();
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createConfiguredTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   textureCache.set(key, tex);
   return tex;

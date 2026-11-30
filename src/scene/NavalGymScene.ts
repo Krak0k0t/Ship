@@ -107,7 +107,11 @@ import {
   stepShadowStraitPass,
   type SecretQuestId,
 } from '../game/secrets';
-import { pickOfficerBark, type OfficerBarkEvent } from '../game/lore';
+import {
+  getActStoryDirectiveKey,
+  pickOfficerBark,
+  type OfficerBarkEvent,
+} from '../game/lore';
 import {
   computeContractModifiers,
   type BlackContractId,
@@ -151,7 +155,10 @@ import {
 } from '../game/uiEffects';
 import { getExtraT } from '../i18n/extraTranslations';
 import { TRANSLATIONS, type LanguageCode } from '../i18n/translations';
-import { createFoamSpriteTexture } from './engravingTextures';
+import {
+  createFoamSpriteTexture,
+  setProceduralTextureAnisotropy,
+} from './engravingTextures';
 import { createOceanMaterial, type OceanSurfaceController } from './oceanMaterial';
 import {
   buildAtmosphericVfx,
@@ -948,6 +955,7 @@ export class NavalGymScene {
     const rendererInfo = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
     this.isSoftwareGl = /swiftshader|llvmpipe|software/i.test(rendererInfo);
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    setProceduralTextureAnisotropy(this.renderer.capabilities.getMaxAnisotropy());
 
     this.renderer.domElement.style.position = 'absolute';
     this.renderer.domElement.style.inset = '0';
@@ -1004,10 +1012,10 @@ export class NavalGymScene {
   }
 
   private setupLighting(): void {
-    this.hemiLight = new THREE.HemisphereLight(0x9bb5ff, 0x2b3e6e, 0.92);
+    this.hemiLight = new THREE.HemisphereLight(0x9bb5ff, 0x2b3e6e, 0.88);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffc680, 1.18);
+    this.sunLight = new THREE.DirectionalLight(0xffc680, 1.24);
     this.sunLight.position.set(-58, 46, -92);
     this.sunLight.castShadow = !this.isSoftwareGl;
     this.sunLight.shadow.mapSize.set(2048, 2048);
@@ -1511,7 +1519,11 @@ export class NavalGymScene {
   }
 
   private setupPlayerAndFleet(): void {
-    this.playerBuilt = buildCorsairShip({ isEnemy: false, scale: 1 });
+    this.playerBuilt = buildCorsairShip({
+      isEnemy: false,
+      scale: 1,
+      crestId: this.equippedCrest,
+    });
     this.playerBuilt.setUpgradeTier(getTotalUpgradeLevel(this.upgrades));
     this.playerBuilt.setShipLoadoutStyle?.(
       this.shipClass,
@@ -1777,6 +1789,7 @@ export class NavalGymScene {
         isEnemy: true,
         isBoss,
         archetype: params.archetype,
+        actId: this.act,
         scale: params.scale,
       });
       built.root.position.set(params.x, 0, params.z);
@@ -1965,6 +1978,7 @@ export class NavalGymScene {
     const built = buildCorsairShip({
       isEnemy: false,
       archetype: 'healer',
+      isConvoyEscort: true,
       scale: 0.94,
     });
     const cy = sampleWaveHeight(cx, cz, this.elapsed, this.seaParams.waveHeight);
@@ -3023,7 +3037,16 @@ export class NavalGymScene {
     }
     this.setMode('playing');
     this.onLogUnlock?.('logFirstSail');
-    this.setCallout(this.t().calloutDefault, 3.4);
+    const storySpeaker = this.activeOfficers.includes('navigator')
+      ? 'navigator'
+      : this.activeOfficers.includes('bosun')
+        ? 'bosun'
+        : null;
+    this.setCallout(
+      this.et()[getActStoryDirectiveKey(this.act, 'opening')],
+      4.2,
+      storySpeaker,
+    );
   }
 
   public returnToMenu(): void {
@@ -4065,6 +4088,9 @@ export class NavalGymScene {
     };
     this.screenShake = Math.max(this.screenShake, spec.crestBoosted ? 0.65 : 0.38);
     this.audio.playCannon(spec.crestBoosted);
+    this.playerBuilt.triggerBroadsideRecoil?.(
+      canPort && canStbd ? 'both' : canPort ? 'port' : 'starboard',
+    );
 
     if (spec.crestBoosted) {
       this.setCallout(this.t().calloutCrestBonus, 2.5);
@@ -4238,6 +4264,7 @@ export class NavalGymScene {
         });
       }
     }
+    enemy.built.triggerBroadsideRecoil?.('both');
     this.spawnRing(enemy.x, startY, enemy.z, '#FF4936', enemy.isBoss ? 3.4 : 2.4, 0.25);
   }
 
@@ -4822,6 +4849,7 @@ export class NavalGymScene {
       this.ship.squashY,
       this.ship.speed,
       this.camera.position.distanceTo(this.playerBuilt.root.position),
+      dt,
     );
 
     // Engine-owned AnimationMixer for hero flagship rigs, sails, helm wheel & pennant
@@ -5141,7 +5169,11 @@ export class NavalGymScene {
         const inRange = Math.hypot(this.merchantSite.x - this.ship.x, this.merchantSite.z - this.ship.z) <= 13.8;
         this.merchantSite.built.root.position.set(this.merchantSite.x, my, this.merchantSite.z);
         this.merchantSite.built.root.rotation.y = -this.merchantSite.heading;
-        this.merchantSite.built.update(this.elapsed, inRange);
+        this.merchantSite.built.update(
+          this.elapsed,
+          inRange,
+          this.camera.position.distanceTo(this.merchantSite.built.root.position),
+        );
         if (this.merchantSite.life <= 0) {
           this.scene.remove(this.merchantSite.built.root);
           this.merchantSite = null;
@@ -5510,6 +5542,7 @@ export class NavalGymScene {
           this.lightningAlpha = Math.max(this.lightningAlpha, 0.72);
           if (this.mode === 'playing') {
             this.spawnEnemyShot(enemy);
+            this.setCallout(this.et()[getActStoryDirectiveKey(this.act, 'phase2')], 3.8);
             this.onBossPhase2?.(this.act, ACT_SPECS[this.act].bossKey);
           }
         }
@@ -6020,6 +6053,8 @@ export class NavalGymScene {
         this.elapsed + 3.1,
         1,
         distC > 6.5 ? this.escortConvoy.speed : 1.2,
+        this.camera.position.distanceTo(this.escortConvoy.built.root.position),
+        dt,
       );
     }
 
@@ -6041,7 +6076,13 @@ export class NavalGymScene {
       enemy.built.root.position.set(enemy.x, ey, enemy.z);
       enemy.built.root.rotation.set(0, -enemy.heading, 0);
       enemy.built.visualBody.rotation.set(enemy.pitch, 0, enemy.roll);
-      enemy.built.updateAnimation(this.elapsed + enemy.id, enemy.squashY, enemy.currentSpeed);
+      enemy.built.updateAnimation(
+        this.elapsed + enemy.id,
+        enemy.squashY,
+        enemy.currentSpeed,
+        this.camera.position.distanceTo(enemy.built.root.position),
+        dt,
+      );
     }
 
     // 6. Projectiles (InstancedMesh object pool) + white water trails + collisions (enemies, barrels, rockfalls, mines, player)

@@ -4,6 +4,7 @@ import { createDefaultProfile } from './campaign';
 import {
   TOTAL_LORE_ENTRIES,
   countUnlockedLoreEntries,
+  getActStoryDirectiveKey,
   getBossUltimatumKey,
   isSeaLoreUnlocked,
   pickOfficerBark,
@@ -31,6 +32,15 @@ test('getBossUltimatumKey maps all 3 campaign acts to unique ultimatum keys', ()
   assert.equal(getBossUltimatumKey(1), 'bossUltimatum1');
   assert.equal(getBossUltimatumKey(2), 'bossUltimatum2');
   assert.equal(getBossUltimatumKey(3), 'bossUltimatum3');
+});
+
+test('getActStoryDirectiveKey maps campaign acts and phases to storyline dispatches', () => {
+  assert.equal(getActStoryDirectiveKey(1, 'opening'), 'storyAct1Opening');
+  assert.equal(getActStoryDirectiveKey(2, 'opening'), 'storyAct2Opening');
+  assert.equal(getActStoryDirectiveKey(3, 'opening'), 'storyAct3Opening');
+  assert.equal(getActStoryDirectiveKey(1, 'phase2'), 'storyAct1Phase2');
+  assert.equal(getActStoryDirectiveKey(2, 'phase2'), 'storyAct2Phase2');
+  assert.equal(getActStoryDirectiveKey(3, 'phase2'), 'storyAct3Phase2');
 });
 
 test('pickOfficerBark matches active officer specialties and respects cooldown', () => {
